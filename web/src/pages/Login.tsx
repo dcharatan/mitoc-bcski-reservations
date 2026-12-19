@@ -24,7 +24,8 @@ export function LoginPage() {
   const config = useAuthConfig();
   const siteKey = config.data?.turnstileSiteKey;
   const [token, setToken] = useState<string | null>(null);
-  const [checkFailed, setCheckFailed] = useState(false);
+  const [checkError, setCheckError] = useState<{ code: string | null } | null>(null);
+  const [checkVisible, setCheckVisible] = useState(false);
   // Every token works once, so each attempt needs a new widget.
   const [attempt, setAttempt] = useState(0);
   const waiting = !config.data || (!!siteKey && !token);
@@ -81,21 +82,35 @@ export function LoginPage() {
         <Turnstile
           key={attempt}
           siteKey={siteKey}
+          visible={checkVisible}
           onToken={(token) => {
             setToken(token);
-            setCheckFailed(false);
+            setCheckError(null);
           }}
-          onError={() => setCheckFailed(true)}
+          onError={(code) => setCheckError({ code })}
         />
       )}
-      {checkFailed && (
+      {checkError && (
         <Notice kind="error">
-          The spam check couldn't finish. If you use a content blocker, turn it off for this page, then reload.
+          <p>
+            The spam check {checkError.code ? `isn't passing (error ${checkError.code})` : "didn't load"}. Content
+            blockers and VPNs can cause this. If trying again doesn't help, try another browser or network.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setCheckError(null);
+              setCheckVisible(true);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
         </Notice>
       )}
       <ErrorNotice error={send.error ?? config.error} />
       <button className="primary" disabled={send.isPending || waiting}>
-        {waiting && !checkFailed && !config.error ? "One moment…" : "Email me a link"}
+        {waiting && !checkError && !config.error ? "One moment…" : "Email me a link"}
       </button>
     </form>
   );
