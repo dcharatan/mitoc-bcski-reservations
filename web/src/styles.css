@@ -462,10 +462,26 @@ h1 .badge {
 
 .card {
   margin-bottom: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+
+/*
+ * The same space below the details as beside them, open or closed, with or without buttons underneath. When closed, the
+ * last thing is the word "Details", so this also takes off the empty 5px that its line has below the letters.
+ */
+.card > details:not([open]) {
+  margin-bottom: calc(-5px - var(--tap));
+}
+
+.card > details > :last-child:not(summary) {
+  margin-bottom: 0;
+}
+
+.card > details + .actions {
+  margin-top: 12px;
 }
 
 .card-head {
@@ -481,20 +497,32 @@ h1 .badge {
   font-size: 1rem;
 }
 
+/* Fills the card from edge to edge. As an inline box it would sit on a line of text, which leaves a gap above it. */
 .card-toggle {
+  display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
   width: calc(100% + 24px);
-  margin: -10px -12px;
-  padding: 8px 12px;
+  margin: -12px;
+  padding: 10px 12px;
   border: 0;
+  border-radius: 7px;
   text-align: left;
   white-space: normal;
 }
 
+.card-toggle[aria-expanded="true"] {
+  border-radius: 7px 7px 0 0;
+}
+
+/* Plain badges are the same gray as the row when it's hovered. */
+.card-toggle:hover .badge {
+  outline: 1px solid var(--line);
+}
+
 .panel {
-  margin-top: 10px;
+  margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
