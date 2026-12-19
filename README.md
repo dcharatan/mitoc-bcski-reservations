@@ -1,0 +1,91 @@
+# MITOC ski reservations
+
+Request, approve and manage reservations of MITOC's backcountry skis, splitboards and boots.
+
+- **Renters** sign in with an emailed link, request gear for a weekend or a range of dates, browse what's available, and
+  can swap approved gear for anything else that's free.
+- **Admins** approve, deny or ask for more information. Approvals are recorded in the gear database
+  (mitoc-gear.mit.edu), which remains the source of truth for gear and who has it when.
+
+## Development
+
+Needs Node 24.3 or newer.
+
+```sh
+npm install
+npm run dev      # http://localhost:5173
+npm test
+npm run typecheck
+```
+
+`npm run dev` talks to fake versions of MITOC Trips and the gear database (`server/src/dev/fakeUpstream.ts`), never to
+the real ones, because there is no test copy of those. Emails are printed to the console.
+
+To get started, sign in as `charatan@mit.edu`, then enter `fake-trips-session` and `fake-geardb-session` under Admin ›
+Connections. After that you can also sign in as `robin@example.com`, `sam@example.com` or `max@example.com`. The fakes
+forget everything when restarted; delete `data/dev.db` to match.
+
+To try it against the real sites, put this in `.env`, run `npm run build && npm start`, and open http://localhost:3000.
+Emails still go to the console. **Approvals made this way are real.**
+
+```sh
+NODE_ENV=development
+APP_URL=http://localhost:3000
+APP_SECRET=   # openssl rand -base64 48
+ADMIN_EMAILS=you@mit.edu
+DATABASE_PATH=data/local.db
+```
+
+| Directory | Contents                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------- |
+| `shared/` | Validation, unit parsing and date rules, used by both the browser and the server; API types |
+| `server/` | Fastify API, SQLite database, email, and clients for the two MITOC sites                    |
+| `web/`    | React front end                                                                             |
+
+## Deployment
+
+Copy `.env.example` to `.env` and fill it in. Then either:
+
+```sh
+npm ci && npm run build && npm start
+```
+
+or
+
+```sh
+docker build -t bcski . && docker run --env-file .env -e DATABASE_PATH=/data/app.db -v bcski-data:/data -p 3000:3000 bcski
+```
+
+Put it behind a reverse proxy that provides HTTPS. Run only one instance: the database is a SQLite file, and changes to
+the gear database are serialized within the process so that nothing is double-booked. Back up the database file.
+
+Then sign in as an admin (admins can always sign in) and connect both sites under Admin › Connections.
+
+### Site tokens
+
+Neither site offers personal API keys, so the server borrows an admin's browser session: the `sessionid` cookie. Tokens
+are encrypted with `APP_SECRET` and never sent back to the browser. MITOC Trips sessions last about two weeks. The
+server checks both tokens every 30 minutes and emails the admins when one stops working.
+
+- **MITOC Trips** must be from a trip leader's account. Without it, only admins can sign in.
+- **Gear database** must be from an account that can approve restricted gear. Approvals will carry that person's name.
+
+## How reservations work
+
+- A weekend request holds gear from Thursday (pickup) to Tuesday (return), because the gear database only allows
+  checkouts on days an approval covers. See `WEEKEND_HOLD` in `shared/src/dates.ts`.
+- Each member can rent [one set of gear at a time](https://mitoc.mit.edu/rentals), for themselves or for somebody else.
+  Approving also checks for approvals made directly in the gear database.
+- People are identified by their MITOC Trips ID, and by their gear database ID from their first approval on. If an email
+  address moves to another account, reservations stay with the person who made them.
+- People sign in with the main address on their MITOC Trips account; trips can't be searched by other addresses. The
+  addresses in `ADMIN_EMAILS` should be main addresses too.
+- Skins are matched to skis by "For AS-XX-XX." in the skins' specification, and approved along with them. Admin ›
+  Connections lists skis that don't have any.
+- Once gear is approved, renters whose frequent flyer checks don't outlast the rental are told, on the site and in the
+  approval email, to bring checks for the deposit. The requester's checks are the ones that count, even when the gear is
+  for somebody else.
+- The gear database can't edit approvals, so changing gear creates a new approval and then deletes the old one. If the
+  deletion fails, it's retried every 30 minutes.
+- Each approval's note ends in a reference like `[R12-1a2b3c4d]`, which is how the server recognizes its own approvals.
+  It never deletes any others.

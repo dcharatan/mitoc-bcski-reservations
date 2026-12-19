@@ -1,0 +1,37 @@
+{
+  "name": "mitoc-bcski-reservations",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.3"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n fake,server,web -c magenta,blue,green \"npm:dev:fake\" \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:fake": "node server/src/dev/fakeUpstream.ts",
+    "dev:server": "node --watch --env-file=.env.development server/src/index.ts",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "node --env-file-if-exists=.env server/src/index.ts",
+    "typecheck": "tsc -p shared && tsc -p server && tsc -p web",
+    "test": "vitest run",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,629 @@
+import type { AdminRequestDto, GearListDto, RequestDto, ReviewDto } from "@bcski/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ADMIN, APP_URL, Client, skiRequest, startApp } from "./harness.ts";
+
+type Harness = Awaited<ReturnType<typeof startApp>>;
+let h: Harness;
+let robin: Client;
+
+beforeEach(async () => {
+  h = await startApp();
+  await h.connect();
+  robin = await h.signIn("robin@example.com");
+});
+afterEach(() => h.close());
+
+const submit = (client: Client, change = {}, saveProfile = true) =>
+  client.call("POST", "/api/requests", { input: skiRequest(change), saveProfile });
+
+const approve = (id: number, change = {}) =>
+  h.admin.call("POST", `/api/admin/requests/${id}/approve`, {
+    ski: "AS-20-02",
+    boots: "AB-21-08",
+    message: "",
+    withoutSkins: false,
+    personId: null,
+    ...change,
+  });
+
+const mine = async (client: Client): Promise<RequestDto[]> => (await client.call("GET", "/api/requests")).body;
+
+/** Approvals in the gear DB that came from this app, as lists of gear IDs. */
+const ours = () =>
+  h.upstream.approvals
+    .filter((a) => a.note.startsWith("Automated"))
+    .map((a) => a.items.map((i) => (i.type === "specificItem" ? i.item.gearItem.id : "?")));
+
+describe("signing in", () => {
+  it("only emails people with a MITOC Trips account, without saying so", async () => {
+    const visitor = new Client(h.app);
+    const before = h.outbox.length;
+    expect((await visitor.call("POST", "/api/auth/link", { email: "stranger@example.com" })).status).toBe(204);
+    // "robin@example.com" is a substring of this one's address, which the trips search also returns.
+    expect((await visitor.call("POST", "/api/auth/link", { email: "robin@example.co" })).status).toBe(204);
+    expect(h.outbox.length).toBe(before);
+    expect((await visitor.call("POST", "/api/auth/link", { email: "ROBIN@example.com" })).status).toBe(204);
+    expect(h.outbox.at(-1)).toMatchObject({ to: "robin@example.com" });
+  });
+
+  it("takes the name from MITOC Trips", async () => {
+    expect((await robin.call("GET", "/api/me")).body).toMatchObject({ name: "Robin Renter", isAdmin: false });
+  });
+
+  it("accepts each link once", async () => {
+    const visitor = new Client(h.app);
+    await visitor.call("POST", "/api/auth/link", { email: "robin@example.com" });
+    const token = /#([\w-]+)/.exec(h.outbox.at(-1)!.text)![1];
+    expect((await visitor.call("POST", "/api/auth/verify", { token })).status).toBe(204);
+    expect((await new Client(h.app).call("POST", "/api/auth/verify", { token })).body.error).toBe("bad_link");
+  });
+
+  it("signs out", async () => {
+    await robin.call("POST", "/api/auth/logout");
+    expect((await robin.call("GET", "/api/me")).status).toBe(401);
+  });
+
+  it("limits how often a link can be requested", async () => {
+    const statuses = [];
+    for (let i = 0; i < 12; i++) {
+      statuses.push((await new Client(h.app).call("POST", "/api/auth/link", { email: "sam@example.com" })).status);
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(h.outbox.filter((e) => e.to === "sam@example.com").length).toBeLessThanOrEqual(5);
+  });
+
+  it("only follows local paths after signing in", async () => {
+    const link = async (next: string) => {
+      await new Client(h.app).call("POST", "/api/auth/link", { email: "robin@example.com", next });
+      return h.outbox.at(-1)!.text;
+    };
+    expect(await link("/admin?request=1")).toContain("next=%2Fadmin%3Frequest%3D1");
+    expect(await link("//evil.example")).not.toContain("evil");
+  });
+
+  it("lets admins in without a trips token, but nobody else", async () => {
+    await h.admin.call("DELETE", "/api/admin/connections/trips");
+    await expect(h.signIn(ADMIN)).resolves.toBeTruthy();
+    const response = await new Client(h.app).call("POST", "/api/auth/link", { email: "robin@example.com" });
+    expect(response.status).toBe(503);
+  });
+
+  it("rejects requests from other sites", async () => {
+    const response = await robin.call("POST", "/api/auth/logout", undefined, { origin: "https://evil.example" });
+    expect(response.status).toBe(403);
+  });
+});
+
+describe("changing addresses", () => {
+  const me = async (client: Client) => (await client.call("GET", "/api/me")).body;
+  const participant = (email: string) => h.upstream.participants.find((p) => p.email === email)!;
+  const linksFor = async (email: string) => {
+    const before = h.outbox.length;
+    expect((await new Client(h.app).call("POST", "/api/auth/link", { email })).status).toBe(204);
+    return h.outbox.slice(before).map((e) => e.to);
+  };
+
+  it("only accepts the main address", async () => {
+    // Sam's other address is in the gear DB, but isn't the main one on trips.
+    expect(await linksFor("sam@personal.example")).toEqual([]);
+    expect(await linksFor("sam@example.com")).toEqual(["sam@example.com"]);
+  });
+
+  it("keeps the account when their main address changes", async () => {
+    await submit(robin);
+    participant("robin@example.com").email = "robin@new.example";
+    const again = await h.signIn("robin@new.example");
+    expect(await mine(again)).toHaveLength(1);
+    expect(await me(robin)).toMatchObject({ email: "robin@new.example" });
+  });
+
+  describe("when an address moves to another trips account", () => {
+    let mover: Client;
+    let id: number;
+    beforeEach(async () => {
+      id = (await submit(robin)).body.id;
+      await approve(id);
+      participant("robin@example.com").email = "robin@new.example";
+      h.upstream.participants.push({ id: 99, name: "Pat Pal", email: "robin@example.com", avatar: "" });
+      mover = await h.signIn("robin@example.com");
+    });
+
+    it("leaves the reservations behind", async () => {
+      expect(await me(mover)).toMatchObject({ name: "Pat Pal" });
+      expect(await mine(mover)).toEqual([]);
+      expect((await mover.call("POST", `/api/requests/${id}/cancel`)).status).toBe(404);
+      expect(
+        (await mover.call("POST", `/api/requests/${id}/modify`, { ski: "AS-20-04", boots: "AB-21-08" })).status,
+      ).toBe(404);
+      expect(await mine(robin)).toMatchObject([{ id, status: "approved" }]);
+    });
+
+    it("doesn't let the new owner rent as the old one", async () => {
+      // The gear DB still has the address on Robin's record.
+      const { id: next } = (await submit(mover, { weekend: "2027-01-23" })).body;
+      const review = (await h.admin.call("GET", `/api/admin/requests/${next}/review`)).body as ReviewDto;
+      expect(review.person).toBeNull();
+      expect(review.personProblem).toContain("different MITOC Trips account");
+      expect((await approve(next)).body.error).toBe("no_person");
+      expect(ours()).toHaveLength(1);
+    });
+
+    it("sends news to the old owner's new address", async () => {
+      await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "Sorry" });
+      expect(h.outbox.at(-1)).toMatchObject({ to: "robin@new.example" });
+    });
+  });
+
+  it("still delivers decisions when trips is down", async () => {
+    const { id } = (await submit(robin)).body;
+    h.upstream.expired.trips = true;
+    expect((await approve(id)).status).toBe(204);
+    expect(h.outbox.at(-1)).toMatchObject({ to: "robin@example.com" });
+  });
+
+  it("keeps admins' accounts when their main address changes", async () => {
+    participant(ADMIN).email = "avery@new.example";
+    for (const email of ["avery@new.example", ADMIN]) {
+      expect(await me(await h.signIn(email))).toMatchObject({ name: "Avery Admin", isAdmin: true });
+    }
+  });
+
+  it("moves admin rights along with an admin address", async () => {
+    participant(ADMIN).email = "avery@new.example";
+    participant("robin@example.com").email = ADMIN;
+    expect(await me(await h.signIn(ADMIN))).toMatchObject({ name: "Robin Renter", isAdmin: true });
+    expect((await h.admin.call("GET", "/api/admin/requests")).status).toBe(403);
+  });
+});
+
+describe("connections", () => {
+  it("rejects tokens that don't work and never returns the ones that do", async () => {
+    const bad = await h.admin.call("PUT", "/api/admin/connections/geardb", { token: "wrong" });
+    expect(bad).toMatchObject({ status: 400, body: { error: "bad_token" } });
+    const { body } = await h.admin.call("GET", "/api/admin/connections");
+    expect(body).toMatchObject([
+      { service: "trips", ok: true },
+      { service: "geardb", ok: true, account: "Avery Admin" },
+    ]);
+    expect(JSON.stringify(body)).not.toContain("fake-");
+  });
+
+  it("tells the admins once when a token expires", async () => {
+    h.upstream.expired.geardb = true;
+    await h.app.maintain();
+    await h.app.maintain();
+    const alerts = h.outbox.filter((e) => e.subject.includes("lost its connection"));
+    expect(alerts.map((e) => e.to)).toEqual([ADMIN, "second@example.com"]);
+    expect((await h.admin.call("GET", "/api/admin/connections")).body[1]).toMatchObject({ ok: false });
+  });
+
+  it("doesn't blame the token when the site is down", async () => {
+    h.upstream.down = true;
+    await h.app.maintain();
+    expect((await h.admin.call("GET", "/api/admin/connections")).body[1]).toMatchObject({ ok: true });
+  });
+
+  it("is for admins only", async () => {
+    for (const path of ["connections", "requests", "gear-report"])
+      expect((await robin.call("GET", `/api/admin/${path}`)).status).toBe(403);
+    expect((await robin.call("PUT", "/api/admin/connections/trips", { token: "x" })).status).toBe(403);
+  });
+});
+
+describe("gear", () => {
+  it("lists usable skis, splitboards and boots only", async () => {
+    const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    const ids = items.map((i) => i.id);
+    expect(items).toHaveLength(11 + 17);
+    expect(ids).not.toContain("AS-20-09"); // broken
+    expect(ids).not.toContain("AS-20-10"); // retired
+    expect(ids.some((id) => id.startsWith("SK-"))).toBe(false);
+    expect(items.find((i) => i.id === "AS-20-12")).toMatchObject({ kind: "splitboard", lengthCm: 154 });
+    expect(items.find((i) => i.id === "AB-21-09")).toMatchObject({ kind: "boot", mondo: 26.5 });
+  });
+
+  it("resolves relative picture addresses against the gear DB", async () => {
+    h.upstream.item("AS-20-01").picture = "/media/skis.jpg";
+    const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    expect(items.find((i) => i.id === "AS-20-01")!.picture).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/media\/skis\.jpg$/);
+  });
+
+  it("shows when gear is reserved, but not by whom", async () => {
+    const { body } = await robin.call("GET", "/api/gear");
+    const item = (body as GearListDto).items.find((i) => i.id === "AS-20-03")!;
+    expect(item.reservations).toEqual([{ start: "2027-01-07", end: "2027-01-12", mine: false }]);
+    expect(JSON.stringify(body)).not.toContain("Olive");
+  });
+
+  it("keeps showing the last known list when the gear DB goes down", async () => {
+    await robin.call("GET", "/api/gear");
+    h.upstream.down = true;
+    expect((await robin.call("GET", "/api/gear")).status).toBe(200);
+  });
+
+  it("reports skis without usable skins", async () => {
+    h.upstream.item("SK-23-32").broken = "2026-12-01T10:00:00-05:00";
+    const { body } = await h.admin.call("GET", "/api/admin/gear-report");
+    expect(body.skisWithoutSkins.map((s: { id: string }) => s.id)).toEqual(["AS-20-08"]);
+    expect(body.skisWithUnusableSkins).toEqual([{ ski: "AS-20-03", skins: ["SK-23-32"] }]);
+    expect(body.skisWithMultipleSkins).toEqual([]);
+  });
+});
+
+describe("making requests", () => {
+  it("stores the request and emails every admin with the outstanding count", async () => {
+    const { status, body } = await submit(robin);
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ status: "requested", details: { hold: { start: "2027-01-07", end: "2027-01-12" } } });
+    const emails = h.outbox.filter((e) => e.subject.startsWith("New request"));
+    expect(emails.map((e) => e.to)).toEqual([ADMIN, "second@example.com"]);
+    expect(emails[0]!.text).toContain("1 request is waiting for a decision");
+    expect(emails[0]!.text).toContain("Mt. Cardigan");
+  });
+
+  it("applies the same rules as the form", async () => {
+    const { status, body } = await submit(robin, { height: "tall", weekend: "2027-01-10", bootSize: "44" });
+    expect(status).toBe(422);
+    expect(Object.keys(body.fields).sort()).toEqual(["bootSize", "height", "weekend"]);
+  });
+
+  it("allows one request at a time, whoever it's for", async () => {
+    const other = { forWhom: "other", renterName: "Sam" };
+    expect((await submit(robin)).status).toBe(201);
+    expect((await submit(robin)).body.fields).toHaveProperty("weekend");
+    expect((await submit(robin, other)).body.fields).toHaveProperty("weekend");
+    expect((await submit(robin, { ...other, weekend: "2027-01-16" })).status).toBe(201);
+    expect((await submit(robin, { weekend: "2027-01-16" })).body.fields).toHaveProperty("weekend");
+  });
+
+  it("doesn't let simultaneous submissions slip past the limit", async () => {
+    const results = await Promise.all([submit(robin), submit(robin), submit(robin)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 422, 422]);
+  });
+
+  it("saves the profile only when asked, and only your own", async () => {
+    const saved = async () => (await robin.call("GET", "/api/me")).body.savedProfile;
+    await submit(robin, {}, false);
+    await submit(robin, { forWhom: "other", renterName: "Sam" }, true);
+    expect(await saved()).toBeNull();
+    await submit(robin, { weekend: "2027-01-16" }, true);
+    expect(await saved()).toMatchObject({ height: "5'10", bootSize: "26.5" });
+  });
+
+  it("frees the dates again when cancelled", async () => {
+    const { id } = (await submit(robin)).body;
+    expect((await robin.call("POST", `/api/requests/${id}/cancel`)).status).toBe(204);
+    expect((await submit(robin)).status).toBe(201);
+  });
+
+  it("keeps requests private", async () => {
+    const { id } = (await submit(robin)).body;
+    const sam = await h.signIn("sam@example.com");
+    expect(await mine(sam)).toEqual([]);
+    expect((await sam.call("POST", `/api/requests/${id}/cancel`)).status).toBe(404);
+    expect((await sam.call("POST", `/api/requests/${id}/modify`, { ski: null, boots: null })).status).toBe(404);
+  });
+});
+
+describe("deciding", () => {
+  it("suggests free gear that matches, and flags what can't be checked", async () => {
+    const { id } = (await submit(robin, { skiPref: "ranked", skiRanking: ["AS-20-03", "AS-20-04", "AS-20-02"] })).body;
+    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
+    // AS-20-03 and AB-21-09 (26.5) are reserved by someone else that weekend.
+    expect(review.suggestedSkis).toEqual(["AS-20-04", "AS-20-02"]);
+    expect(review.suggestedBoots.sort()).toEqual(["AB-21-08", "AB-21-10"]);
+    expect(review.person).toMatchObject({ id: 2, name: "Robin Renter", membershipExpires: "2027-09-01" });
+    expect(review.skins["AS-20-08"]!.problem).toMatch(/No skins/);
+    expect(review.typeApprovals).toEqual([]);
+  });
+
+  it("warns about approvals by type that might take the same gear", async () => {
+    const { id } = (await submit(robin, { equipment: "splitboard" })).body;
+    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
+    expect(review.typeApprovals).toEqual(["1 × Splitboard for Olive Other"]);
+    expect(review.suggestedSkis).toEqual(["AS-20-11", "AS-20-12", "AS-20-13"]);
+  });
+
+  it("logs an approval for specific items, including the matching skins", async () => {
+    const { id } = (await submit(robin)).body;
+    expect((await approve(id, { message: "Have fun!" })).status).toBe(204);
+
+    expect(ours()).toEqual([["AS-20-02", "AB-21-08", "SK-23-31"]]);
+    expect(h.upstream.approvals.at(-1)).toMatchObject({
+      startDate: "2027-01-07",
+      endDate: "2027-01-12",
+      renter: { id: 2 },
+      note: expect.stringMatching(/^Automated reservation made by Robin Renter at .* Approved by Avery Admin\./),
+    });
+
+    const [request] = await mine(robin);
+    expect(request).toMatchObject({
+      status: "approved",
+      adminMessage: "Have fun!",
+      assigned: { ski: "AS-20-02", boots: "AB-21-08", skins: ["SK-23-31"], deposit: 1070 },
+    });
+    const email = h.outbox.at(-1)!;
+    expect(email).toMatchObject({ to: "robin@example.com", subject: `Request #${id}: approved` });
+    expect(email.text).toContain("Have fun!");
+    expect(email.text).toContain("AS-20-02 · Black Diamond Helio 88 · 155 cm");
+
+    const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    expect(items.find((i) => i.id === "AS-20-02")!.reservations).toMatchObject([{ mine: true }]);
+  });
+
+  it("names the other person in the note", async () => {
+    const { id } = (await submit(robin, { forWhom: "other", renterName: "Lee Friend" })).body;
+    await approve(id);
+    expect(h.upstream.approvals.at(-1)!.note).toContain("Gear is for Lee Friend.");
+  });
+
+  it("won't approve reserved, broken or wrong gear", async () => {
+    const { id } = (await submit(robin)).body;
+    for (const ski of ["AS-20-03", "AS-20-09", "AS-20-12", "AB-21-01", "AS-99-99"])
+      expect(await approve(id, { ski })).toMatchObject({ status: 409, body: { error: "unavailable" } });
+    expect((await approve(id, { ski: null, boots: null })).status).toBe(422);
+    expect(ours()).toEqual([]);
+  });
+
+  it("never gives the same skis to two people", async () => {
+    const sam = await h.signIn("sam@example.com");
+    const ids = [(await submit(robin)).body.id, (await submit(sam)).body.id];
+    const results = await Promise.all([approve(ids[0]), approve(ids[1], { boots: "AB-21-10" })]);
+    expect(results.map((r) => r.status).sort()).toEqual([204, 409]);
+    expect(ours()).toHaveLength(1);
+  });
+
+  it("needs confirmation to approve skis without skins", async () => {
+    const { id } = (await submit(robin)).body;
+    expect((await approve(id, { ski: "AS-20-08" })).body.error).toBe("skins");
+    expect((await approve(id, { ski: "AS-20-08", withoutSkins: true })).status).toBe(204);
+    expect(ours()).toEqual([["AS-20-08", "AB-21-08"]]);
+  });
+
+  it("matches alternate emails, and lets an admin pick the person otherwise", async () => {
+    const sam = await h.signIn("sam@example.com");
+    expect((await approve((await submit(sam)).body.id)).status).toBe(204);
+    expect(h.upstream.approvals.at(-1)!.renter.id).toBe(3);
+
+    const max = await h.signIn("max@example.com");
+    const { id } = (await submit(max, { weekend: "2027-01-23" })).body;
+    expect((await approve(id)).body.error).toBe("no_person");
+    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
+    expect(review).toMatchObject({ person: null, candidates: [{ id: 4, name: "Max Mismatch" }] });
+    expect((await approve(id, { personId: 4 })).status).toBe(204);
+    expect(h.upstream.approvals.at(-1)!.renter.id).toBe(4);
+  });
+
+  it("stays undecided when the gear DB fails", async () => {
+    const { id } = (await submit(robin)).body;
+    h.upstream.expired.geardb = true;
+    expect((await approve(id)).status).toBe(503);
+    expect((await mine(robin))[0]).toMatchObject({ status: "requested" });
+  });
+
+  it("recognizes an approval that went through even though the answer was lost", async () => {
+    const { id } = (await submit(robin)).body;
+    h.upstream.dropApprovalResponse = true;
+    expect((await approve(id)).status).toBe(204);
+    expect(ours()).toHaveLength(1);
+  });
+
+  it("denies with a message", async () => {
+    const { id } = (await submit(robin)).body;
+    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "No avalanche terrain, sorry." });
+    expect((await mine(robin))[0]).toMatchObject({ status: "denied", adminMessage: "No avalanche terrain, sorry." });
+    expect(h.outbox.at(-1)!.text).toContain("No avalanche terrain, sorry.");
+  });
+
+  it("asks for more information, and gets an answer", async () => {
+    const { id } = (await submit(robin)).body;
+    expect((await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, { message: " " })).status).toBe(400);
+    await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, { message: "Who are you going with?" });
+    expect((await mine(robin))[0]).toMatchObject({ status: "info_required" });
+    expect(h.outbox.at(-1)!.text).toContain(`${APP_URL}/requests/${id}/edit`);
+
+    const input = skiRequest({ destination: "Mt. Moosilauke" });
+    const body = { input, saveProfile: false, reply: "With Sam" };
+    expect((await robin.call("PUT", `/api/requests/${id}`, body)).body).toMatchObject({
+      status: "requested",
+      details: { destination: "Mt. Moosilauke" },
+    });
+    expect(h.outbox.at(-1)).toMatchObject({ subject: expect.stringMatching(/^Updated request/) });
+    expect(h.outbox.at(-1)!.text).toContain("With Sam");
+  });
+
+  it("revokes an approval in the gear DB too", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "" });
+    expect(ours()).toEqual([]);
+    expect((await mine(robin))[0]).toMatchObject({ status: "denied", assigned: null });
+  });
+
+  it("points out approvals that were deleted in the gear DB", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    h.upstream.approvals = [];
+    await h.admin.call("GET", `/api/admin/requests/${id}/review`); // refreshes the cache
+    const [request] = (await h.admin.call("GET", "/api/admin/requests")).body as AdminRequestDto[];
+    expect(request!.approvalMissing).toBe(true);
+  });
+});
+
+describe("one set of gear per person", () => {
+  const inGeardb = (gear: string[], start: string, end: string) => h.upstream.approve(2, gear, start, end);
+
+  it("counts approvals made directly in the gear DB", async () => {
+    const { id } = (await submit(robin)).body;
+    inGeardb(["AS-20-05"], "2027-01-05", "2027-01-12");
+    const { status, body } = await approve(id);
+    expect(status).toBe(409);
+    expect(body).toMatchObject({ error: "one_per_person", message: expect.stringContaining("AS-20-05") });
+    expect(ours()).toEqual([]);
+  });
+
+  it("doesn't mind other gear, or rentals that end before the trip", async () => {
+    const { id } = (await submit(robin)).body;
+    inGeardb(["TN-19-01"], "2027-01-05", "2027-01-12");
+    inGeardb(["AS-20-05", "AB-21-01"], "2026-12-29", "2027-01-07");
+    expect((await approve(id)).status).toBe(204);
+  });
+
+  it("holds across two trips accounts that are the same person", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    const max = await h.signIn("max@example.com");
+    const { id: second } = (await submit(max)).body;
+    const result = await approve(second, { ski: "AS-20-04", boots: "AB-21-10", personId: 2 });
+    expect(result.body.error).toBe("one_per_person");
+  });
+});
+
+describe("deposit checks", () => {
+  const approved = async (client: Client) => {
+    const { id } = (await submit(client)).body;
+    await approve(id);
+    return { email: h.outbox.at(-1)!, request: (await mine(client))[0]! };
+  };
+  const person = (id: number) => h.upstream.people.find((p) => p.id === id)!;
+
+  it("warns renters without frequent flyer checks, on the site and in the email", async () => {
+    const { email, request } = await approved(robin);
+    expect(request.depositWarning).toMatch(/don't have frequent flyer checks.*bring personal checks.*\$1,070 deposit/);
+    expect(email.text).toContain(request.depositWarning);
+    expect(email.html).toContain("$1,070 deposit");
+    expect(email.text).toContain("For: You");
+  });
+
+  it("stays quiet when their checks outlast the rental", async () => {
+    const { email, request } = await approved(await h.signIn("sam@example.com"));
+    expect(request.depositWarning).toBeNull();
+    expect(email.text).not.toContain("deposit");
+  });
+
+  it.each(["2026-12-31", "2027-01-08", "2027-01-12"])("warns when the checks expire on %s", async (expires) => {
+    person(2).frequentFlyerCheck = { expires };
+    expect((await approved(robin)).email.text).toContain("which doesn't cover this whole rental");
+  });
+
+  it("goes by the requester's checks when the gear is for somebody else", async () => {
+    const sam = await h.signIn("sam@example.com");
+    const { id } = (await submit(sam, { forWhom: "other", renterName: "Robin Renter" })).body;
+    await approve(id);
+    expect((await mine(sam))[0]!.depositWarning).toBeNull();
+  });
+
+  it("clears up once checks are handed in, and survives the gear DB being down", async () => {
+    await approved(robin);
+    person(2).frequentFlyerCheck = { expires: "2027-12-01" };
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
+    try {
+      h.upstream.down = true;
+      expect((await mine(robin))[0]!.depositWarning).toMatch(/don't have/);
+      h.upstream.down = false;
+      expect((await mine(robin))[0]!.depositWarning).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing before approval", async () => {
+    await submit(robin);
+    expect((await mine(robin))[0]!.depositWarning).toBeNull();
+  });
+});
+
+describe("modifying an approved reservation", () => {
+  let id: number;
+  const modify = (ski: string | null, boots: string | null) =>
+    robin.call("POST", `/api/requests/${id}/modify`, { ski, boots });
+
+  beforeEach(async () => {
+    id = (await submit(robin)).body.id;
+    await approve(id);
+  });
+
+  it("swaps the gear along with its skins", async () => {
+    expect((await modify("AS-20-12", "AB-21-08")).status).toBe(204);
+    expect(ours()).toEqual([["AS-20-12", "AB-21-08", "SK-23-40"]]);
+    expect((await mine(robin))[0]!.assigned).toMatchObject({ ski: "AS-20-12", boots: "AB-21-08", skins: ["SK-23-40"] });
+  });
+
+  it("only allows gear that's free", async () => {
+    expect((await modify("AS-20-03", "AB-21-08")).body.error).toBe("unavailable");
+    expect((await modify("AS-20-02", "AB-21-09")).body.error).toBe("unavailable");
+    expect(ours()).toEqual([["AS-20-02", "AB-21-08", "SK-23-31"]]);
+  });
+
+  it("can't add or drop items", async () => expect((await modify("AS-20-04", null)).status).toBe(422));
+
+  it("stops once the gear has been picked up", async () => {
+    h.upstream.item("AS-20-02").checkedOutTo = { id: 2, firstName: "Robin", lastName: "Renter" };
+    expect((await modify("AS-20-04", "AB-21-08")).body.error).toBe("picked_up");
+    expect((await robin.call("POST", `/api/requests/${id}/cancel`)).body.error).toBe("picked_up");
+  });
+
+  it("retries deleting the old approval later if that fails", async () => {
+    h.upstream.failDeletes = true;
+    expect((await modify("AS-20-04", "AB-21-08")).status).toBe(204);
+    expect(ours()).toHaveLength(2);
+    h.upstream.failDeletes = false;
+    await h.app.maintain();
+    expect(ours()).toEqual([["AS-20-04", "AB-21-08", "SK-23-33"]]);
+  });
+
+  it("removes the approval when the reservation is cancelled", async () => {
+    expect((await robin.call("POST", `/api/requests/${id}/cancel`)).status).toBe(204);
+    expect(ours()).toEqual([]);
+  });
+
+  it("never touches anybody else's approvals", async () => {
+    const others = h.upstream.approvals.filter((a) => !a.note.startsWith("Automated")).length;
+    await modify("AS-20-04", "AB-21-08");
+    await robin.call("POST", `/api/requests/${id}/cancel`);
+    expect(h.upstream.approvals).toHaveLength(others);
+  });
+});
+
+describe("notifications", () => {
+  it("can be turned off in the settings", async () => {
+    await robin.call("PATCH", "/api/me/settings", { notifyRequests: false });
+    const { id } = (await submit(robin)).body;
+    const before = h.outbox.length;
+    await approve(id);
+    expect(h.outbox.length).toBe(before);
+  });
+
+  it("can be turned off from a link in every email, and back on", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    for (const email of h.outbox) expect(email.text).toMatch(/Turn off .*: http/);
+
+    const adminEmail = h.outbox.find((e) => e.subject.startsWith("New request"))!;
+    const token = /\/unsubscribe#(\S+)/.exec(adminEmail.text)![1]!;
+    const visitor = new Client(h.app);
+    expect((await visitor.call("POST", "/api/unsubscribe", { token, on: false })).body.scope).toBe("admin");
+    expect((await h.admin.call("GET", "/api/me")).body.settings).toEqual({ notifyRequests: true, notifyAdmin: false });
+    await visitor.call("POST", "/api/unsubscribe", { token, on: true });
+    expect((await h.admin.call("GET", "/api/me")).body.settings.notifyAdmin).toBe(true);
+    expect((await visitor.call("POST", "/api/unsubscribe", { token: `${token}x`, on: false })).status).toBe(400);
+  });
+
+  it("supports one-click unsubscribe from mail clients", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    const response = await h.app.inject({
+      method: "POST",
+      url: h.outbox.at(-1)!.unsubscribeUrl.replace(APP_URL, ""),
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: "List-Unsubscribe=One-Click",
+    });
+    expect(response.statusCode).toBe(204);
+    expect((await robin.call("GET", "/api/me")).body.settings.notifyRequests).toBe(false);
+  });
+
+  it("escapes what people type", async () => {
+    await submit(robin, { destination: "<script>alert(1)</script>" });
+    expect(h.outbox.at(-1)!.html).not.toContain("<script>");
+  });
+});
