@@ -663,7 +663,7 @@ dialog::backdrop {
 }
 
 .day,
-.day:hover:not(:disabled) {
+button.day:hover:not(:disabled) {
   aspect-ratio: 1;
   width: 100%;
   min-height: 0;
@@ -674,22 +674,22 @@ dialog::backdrop {
 }
 
 .level-1,
-.level-1:hover:not(:disabled) {
+button.level-1:hover:not(:disabled) {
   background: var(--use-1);
 }
 
 .level-2,
-.level-2:hover:not(:disabled) {
+button.level-2:hover:not(:disabled) {
   background: var(--use-2);
 }
 
 .level-3,
-.level-3:hover:not(:disabled) {
+button.level-3:hover:not(:disabled) {
   background: var(--use-3);
 }
 
 .level-4,
-.level-4:hover:not(:disabled) {
+button.level-4:hover:not(:disabled) {
   background: var(--use-4);
 }
 
@@ -697,7 +697,7 @@ dialog::backdrop {
   box-shadow: inset 0 0 0 2px var(--muted);
 }
 
-.day:hover:not(:disabled),
+button.day:hover:not(:disabled),
 .day[aria-pressed="true"] {
   outline: 2px solid var(--text);
   outline-offset: 0;
