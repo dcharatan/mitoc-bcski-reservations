@@ -16,7 +16,7 @@
     // Public address of this site, used in emails.
     "APP_URL": "https://mitocski.com",
     // Comma-separated.
-    "ADMIN_EMAILS": "charatan@mit.edu",
+    "ADMIN_EMAILS": "charatan@mit.edu, trossy@mit.edu",
     "MAIL_FROM": "MITOC Ski Reservations <noreply@mitocski.com>",
     "TRIPS_URL": "https://mitoc-trips.mit.edu",
     "GEARDB_URL": "https://mitoc-gear.mit.edu",
