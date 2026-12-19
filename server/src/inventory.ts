@@ -1,10 +1,32 @@
-import { KIND_LABEL, overlaps, type DateRange, type GearItem, type GearKind, type GearReportDto } from "@bcski/shared";
+import {
+  addDays,
+  KIND_LABEL,
+  overlaps,
+  type CalendarItem,
+  type DateRange,
+  type GearItem,
+  type GearKind,
+  type GearReportDto,
+  MAX_RANGE_DAYS,
+  seasonOf,
+} from "@bcski/shared";
 import { UpstreamError } from "./errors.ts";
-import { classify, gearReport, isUsable, parseBootSize, parseLengthCm, skisForSkins, summarize } from "./gear.ts";
-import type { GeardbApproval, GeardbClient, GeardbItem } from "./upstream/geardb.ts";
+import {
+  conditionOf,
+  classify,
+  gearReport,
+  isUsable,
+  parseBootSize,
+  parseLengthCm,
+  skisForSkins,
+  summarize,
+} from "./gear.ts";
+import type { ApprovalList, GeardbApproval, GeardbClient, GeardbItem, KnownApproval } from "./upstream/geardb.ts";
 
 const GEAR_TTL_MS = 5 * 60_000;
 const APPROVALS_TTL_MS = 60_000;
+/** For what rarely changes: past approvals and retired gear. */
+const HISTORY_TTL_MS = 30 * 60_000;
 
 /** Caches one upstream list, and keeps serving the last good copy if the site goes down. */
 class Cached<T> {
@@ -54,15 +76,54 @@ export interface SkinsMatch {
   problem: SkinsProblem | null;
 }
 
+const KIND_ORDER: Record<GearKind, number> = { ski: 0, splitboard: 1, boot: 2 };
+
+/** The skis, splitboards and boots among some gear, by type and size. */
+function toGearItems(gear: readonly GeardbItem[], reservations: ReadonlyMap<string, GearItem["reservations"]>) {
+  return gear
+    .flatMap((g): GearItem[] => {
+      const kind = classify(g.type);
+      const condition = conditionOf(g);
+      if (kind === null || kind === "skins" || condition === null) return [];
+      const { id, model, size } = summarize(g);
+      const specification = g.specification ?? "";
+      return [
+        {
+          id,
+          kind,
+          condition,
+          typeName: g.type.typeName,
+          model,
+          size,
+          lengthCm: kind === "boot" ? null : parseLengthCm(size, specification),
+          mondo: kind === "boot" ? parseBootSize(size, specification) : null,
+          picture: g.picture ?? null,
+          deposit: g.depositAmount ?? null,
+          checkedOut: g.checkedOutTo != null,
+          reservations: reservations.get(id) ?? [],
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
+        (a.lengthCm ?? a.mondo ?? Infinity) - (b.lengthCm ?? b.mondo ?? Infinity) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
 /** A consistent view of the gear and who has it when. */
 export class Snapshot {
   readonly gear: readonly GeardbItem[];
   readonly approvals: readonly GeardbApproval[];
+  /** Whether those are all the approvals. If not, there's no telling what's free. */
+  readonly complete: boolean;
   readonly #byId: Map<string, GeardbItem>;
 
-  constructor(gear: readonly GeardbItem[], approvals: readonly GeardbApproval[]) {
+  constructor(gear: readonly GeardbItem[], { approvals, complete }: ApprovalList) {
     this.gear = gear;
     this.approvals = approvals;
+    this.complete = complete;
     this.#byId = new Map(gear.map((g) => [g.id, g]));
   }
 
@@ -75,17 +136,31 @@ export class Snapshot {
   }
 
   /** The ski gear in an approval, whether it's for a specific item or for any item of a type. */
-  itemsOf(approval: GeardbApproval): { kind: NonNullable<ReturnType<typeof classify>>; label: string }[] {
-    return approval.items.flatMap((entry) => {
-      const item = entry.type === "specificItem" ? this.item(entry.item.gearItem.id) : undefined;
-      const type = entry.type === "gearType" ? entry.item.gearType : item?.type;
-      const kind = type && classify(type);
-      return kind ? [{ kind, label: item?.id ?? type.typeName }] : [];
+  itemsOf(approval: GeardbApproval): CalendarItem[] {
+    return approval.items.flatMap((entry): CalendarItem[] => {
+      if (entry.type === "gearType") {
+        const { quantity, gearType } = entry.item;
+        const kind = classify(gearType);
+        return kind ? [{ kind, id: null, label: gearType.typeName, quantity }] : [];
+      }
+      const { id, type } = entry.item.gearItem;
+      const known = type ?? this.item(id)?.type;
+      const kind = known && classify(known);
+      return kind ? [{ kind, id, label: id, quantity: 1 }] : [];
     });
   }
 
   /** Gear people can reserve. `myApprovals` marks the viewer's own reservations. */
   items(myApprovals: ReadonlySet<number> = new Set()): GearItem[] {
+    return this.#describe("usable", myApprovals);
+  }
+
+  /** Gear that would be there if it weren't broken. */
+  broken(myApprovals: ReadonlySet<number> = new Set()): GearItem[] {
+    return this.#describe("broken", myApprovals);
+  }
+
+  #describe(condition: GearItem["condition"], myApprovals: ReadonlySet<number>): GearItem[] {
     const reservations = new Map<string, GearItem["reservations"]>();
     for (const a of this.approvals) {
       for (const entry of a.items) {
@@ -96,35 +171,10 @@ export class Snapshot {
         reservations.set(id, list);
       }
     }
-
-    const order: Record<GearKind, number> = { ski: 0, splitboard: 1, boot: 2 };
-    return this.gear
-      .flatMap((g): GearItem[] => {
-        const kind = classify(g.type);
-        if (kind === null || kind === "skins" || !isUsable(g)) return [];
-        const { id, model, size } = summarize(g);
-        const specification = g.specification ?? "";
-        return [
-          {
-            id,
-            kind,
-            typeName: g.type.typeName,
-            model,
-            size,
-            lengthCm: kind === "boot" ? null : parseLengthCm(size, specification),
-            mondo: kind === "boot" ? parseBootSize(size, specification) : null,
-            picture: g.picture ?? null,
-            checkedOut: g.checkedOutTo != null,
-            reservations: reservations.get(id) ?? [],
-          },
-        ];
-      })
-      .sort(
-        (a, b) =>
-          order[a.kind] - order[b.kind] ||
-          (a.lengthCm ?? a.mondo ?? Infinity) - (b.lengthCm ?? b.mondo ?? Infinity) ||
-          a.id.localeCompare(b.id),
-      );
+    return toGearItems(
+      this.gear.filter((g) => conditionOf(g) === condition),
+      reservations,
+    );
   }
 
   /** Why an item can't be held over a period, or null if it can. Ignores `exceptApproval`. */
@@ -169,13 +219,27 @@ export class Snapshot {
   }
 }
 
+export interface InventoryOptions {
+  known: () => KnownApproval[];
+  today: () => string;
+  onError: (error: unknown) => void;
+}
+
 export class Inventory {
   readonly #gear: Cached<GeardbItem[]>;
-  readonly #approvals: Cached<GeardbApproval[]>;
+  readonly #retired: Cached<GeardbItem[]>;
+  readonly #approvals: Cached<ApprovalList>;
+  readonly #pastApprovals: Cached<GeardbApproval[]>;
+  readonly #today: () => string;
 
-  constructor(client: GeardbClient, onError: (error: unknown) => void) {
-    this.#gear = new Cached(() => loadGear(client), GEAR_TTL_MS, onError);
-    this.#approvals = new Cached(() => client.approvals(), APPROVALS_TTL_MS, onError);
+  constructor(client: GeardbClient, { known, today, onError }: InventoryOptions) {
+    // Long enough before the season to catch everything that runs into it.
+    const since = () => addDays(seasonOf(today()).start, -MAX_RANGE_DAYS);
+    this.#gear = new Cached(() => loadGear(client, { retired: false }), GEAR_TTL_MS, onError);
+    this.#retired = new Cached(() => loadGear(client, { retired: true }), HISTORY_TTL_MS, onError);
+    this.#approvals = new Cached(() => client.approvals(known()), APPROVALS_TTL_MS, onError);
+    this.#pastApprovals = new Cached(() => client.approvalsSince(since()), HISTORY_TTL_MS, onError);
+    this.#today = today;
   }
 
   /** Possibly a few minutes old. Good enough to look at, not to act on. */
@@ -188,14 +252,25 @@ export class Inventory {
     };
   }
 
+  /** Like `view`, but with the approvals that have already ended this season. */
+  async viewSeason(): Promise<Snapshot> {
+    const [{ snapshot }, past] = await Promise.all([this.view(), this.#pastApprovals.get()]);
+    const today = this.#today();
+    // The others could have been changed or deleted since that list was fetched.
+    const ended = past.data.filter((a) => a.endDate < today);
+    const current = snapshot.approvals.filter((a) => a.endDate >= today);
+    return new Snapshot(snapshot.gear, { approvals: [...ended, ...current], complete: snapshot.complete });
+  }
+
+  /** Gear that's no longer in use. */
+  async retired(): Promise<GearItem[]> {
+    return toGearItems((await this.#retired.get()).data, new Map());
+  }
+
   /** Straight from the gear DB. Use this before changing anything there. */
   async fresh(): Promise<Snapshot> {
     const [gear, approvals] = await Promise.all([this.#gear.fresh(), this.#approvals.fresh()]);
     return new Snapshot(gear, approvals);
-  }
-
-  freshApprovals(): Promise<GeardbApproval[]> {
-    return this.#approvals.fresh();
   }
 
   clear(): void {
@@ -208,8 +283,8 @@ export class Inventory {
   }
 }
 
-async function loadGear(client: GeardbClient): Promise<GeardbItem[]> {
+async function loadGear(client: GeardbClient, options: { retired: boolean }): Promise<GeardbItem[]> {
   const types = (await client.gearTypes()).filter((t) => classify(t) !== null);
   if (types.length === 0) throw new UpstreamError("geardb", "No ski gear types found");
-  return (await Promise.all(types.map((t) => client.gearOfType(t)))).flat();
+  return (await Promise.all(types.map((t) => client.gearOfType(t, options)))).flat();
 }

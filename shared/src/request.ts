@@ -9,7 +9,7 @@ import {
   type DateRange,
 } from "./dates.ts";
 import type { GearItem, GearKind } from "./gear.ts";
-import { checkHeight, checkMondo, checkWeight } from "./units.ts";
+import { checkBootSize, checkHeight, checkWeight } from "./units.ts";
 
 export type Equipment = "ski" | "splitboard";
 export type Gender = "M" | "F" | "X";
@@ -80,7 +80,10 @@ export interface RequestDetails {
   heightCm: number;
   weightKg: number;
   gender: Gender;
+  /** Mondo. */
   bootSize: number | null;
+  /** The shoe size that `bootSize` was converted from, if that's what they gave us. */
+  shoeSize?: string | null;
   experience: string;
   bootPref: { mode: "any" } | { mode: "ranked"; ranking: string[] } | null;
   skiPref:
@@ -208,7 +211,7 @@ export function validateRequest(input: RequestInput, ctx: ValidationContext): Va
   if (weight.error) errors.weight = weight.error;
   if (!input.gender) errors.gender = "Choose an option.";
 
-  const boot = isSki ? checkMondo(input.bootSize) : null;
+  const boot = isSki ? checkBootSize(input.bootSize) : null;
   if (boot?.error) errors.bootSize = boot.error;
 
   const experience = input.experience.trim();
@@ -257,6 +260,7 @@ export function validateRequest(input: RequestInput, ctx: ValidationContext): Va
       weightKg: weight.value!,
       gender: input.gender!,
       bootSize: boot?.value ?? null,
+      shoeSize: boot?.shoe ?? null,
       experience,
       bootPref,
       skiPref,
@@ -268,6 +272,11 @@ export function describeItems(details: Pick<RequestDetails, "equipment" | "items
   if (details.equipment === "splitboard") return "Splitboard";
   if (details.items.skis && details.items.boots) return "Skis and boots";
   return details.items.skis ? "Skis" : "Boots";
+}
+
+export function describeBootSize({ bootSize, shoeSize }: Pick<RequestDetails, "bootSize" | "shoeSize">): string | null {
+  if (bootSize === null) return null;
+  return `Mondo ${bootSize}${shoeSize ? ` (from ${shoeSize})` : ""}`;
 }
 
 export function describeSkiPref(pref: RequestDetails["skiPref"]): string | null {

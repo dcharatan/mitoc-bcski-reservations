@@ -2,7 +2,8 @@
 
 export const TIME_ZONE = "America/New_York";
 
-/** Weekend requests are offered up to this day (month-day). */
+/** The ski season (month-day). Weekend requests are offered up to its last day. */
+export const SEASON_START = "12-13";
 export const SEASON_END = "05-01";
 
 /**
@@ -12,6 +13,9 @@ export const SEASON_END = "05-01";
  * the approval has to span pickup and return, not just the weekend itself.
  */
 export const WEEKEND_HOLD = { daysBefore: 2, daysAfter: 3 } as const;
+
+/** The first Saturday of Winter School, and how many weekends it runs. Update this every year. */
+export const WINTER_SCHOOL = { start: "2027-01-09", weeks: 4 } as const;
 
 /** MITOC limits every rental to 10 weeks. */
 export const MAX_RANGE_DAYS = 70;
@@ -46,17 +50,34 @@ export function weekday(iso: string): number {
   return new Date(`${iso}T00:00:00Z`).getUTCDay();
 }
 
-/** Saturdays still to come, through the next May 1. */
+/** The season that a day is in, or else the next one. */
+export function seasonOf(day: string): DateRange {
+  const year = Number(day.slice(0, 4)) + (day.slice(5) >= SEASON_END ? 1 : 0);
+  return { start: `${year - 1}-${SEASON_START}`, end: `${year}-${SEASON_END}` };
+}
+
+/** Saturdays still to come this season. */
 export function upcomingWeekends(from: string): string[] {
-  const year = Number(from.slice(0, 4));
-  let last = `${year}-${SEASON_END}`;
-  if (last <= from) last = `${year + 1}-${SEASON_END}`;
+  const last = seasonOf(from).end;
 
   const weekends: string[] = [];
   // On a Saturday it's too late to pick anything up, so start with the next one.
   let saturday = addDays(from, (6 - weekday(from) + 7) % 7 || 7);
   for (; saturday <= last; saturday = addDays(saturday, 7)) weekends.push(saturday);
   return weekends;
+}
+
+/** "Jan 9–10, 2027 (Winter School Week 1)" */
+export function formatWeekend(saturday: string): string {
+  const sunday = addDays(saturday, 1);
+  const day: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  const sameMonth = saturday.slice(0, 7) === sunday.slice(0, 7);
+  const days = sameMonth
+    ? `${format(saturday, day)}–${Number(sunday.slice(8))}`
+    : `${format(saturday, day)} – ${format(sunday, day)}`;
+  const week = daysBetween(WINTER_SCHOOL.start, saturday) / 7 + 1;
+  const isWinterSchool = Number.isInteger(week) && week >= 1 && week <= WINTER_SCHOOL.weeks;
+  return `${days}, ${sunday.slice(0, 4)}${isWinterSchool ? ` (Winter School Week ${week})` : ""}`;
 }
 
 export function weekendHold(saturday: string): DateRange {
@@ -69,6 +90,12 @@ export function weekendHold(saturday: string): DateRange {
 /** Whether two ranges share at least one day (both ends inclusive). */
 export function overlaps(a: DateRange, b: DateRange): boolean {
   return a.start <= b.end && b.start <= a.end;
+}
+
+/** Whether any of these days fall between the first and last weekends of Winter School. */
+export function isDuringWinterSchool(days: DateRange): boolean {
+  const { start, weeks } = WINTER_SCHOOL;
+  return overlaps(days, { start, end: addDays(start, (weeks - 1) * 7 + 1) });
 }
 
 const format = (iso: string, options: Intl.DateTimeFormatOptions) =>

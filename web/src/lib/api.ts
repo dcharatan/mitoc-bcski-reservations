@@ -2,8 +2,11 @@ import type {
   AdminRequestDto,
   ApiError,
   ApproveInput,
+  AuthConfigDto,
+  CalendarDto,
   ConnectionDto,
   FieldErrors,
+  GearItem,
   GearListDto,
   GearReportDto,
   MeDto,
@@ -52,7 +55,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  sendLink: (email: string, next: string | null) => call<void>("POST", "/auth/link", { email, next }),
+  sendLink: (email: string, next: string | null, turnstile: string | null) =>
+    call<void>("POST", "/auth/link", { email, next, turnstile }),
   verify: (token: string) => call<void>("POST", "/auth/verify", { token }),
   logout: () => call<void>("POST", "/auth/logout"),
   updateSettings: (settings: Partial<SettingsDto>) => call<MeDto>("PATCH", "/me/settings", settings),
@@ -83,12 +87,22 @@ export const queryClient = new QueryClient({
   },
 });
 
+export const useAuthConfig = () =>
+  useQuery({
+    queryKey: ["auth-config"],
+    queryFn: () => call<AuthConfigDto>("GET", "/auth/config"),
+    staleTime: Infinity,
+  });
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => call<MeDto>("GET", "/me") });
 export const useGear = () => useQuery({ queryKey: ["gear"], queryFn: () => call<GearListDto>("GET", "/gear") });
+export const useRetiredGear = (enabled: boolean) =>
+  useQuery({ queryKey: ["gear", "retired"], queryFn: () => call<GearItem[]>("GET", "/gear/retired"), enabled });
 export const useRequests = () =>
   useQuery({ queryKey: ["requests"], queryFn: () => call<RequestDto[]>("GET", "/requests") });
 export const useAllRequests = () =>
   useQuery({ queryKey: ["admin", "requests"], queryFn: () => call<AdminRequestDto[]>("GET", "/admin/requests") });
+export const useCalendar = () =>
+  useQuery({ queryKey: ["admin", "calendar"], queryFn: () => call<CalendarDto>("GET", "/admin/calendar") });
 export const useReview = (id: number) =>
   useQuery({
     queryKey: ["admin", "review", id],

@@ -122,6 +122,7 @@ function Picker({ request, current, value, onChange, items }: PickerProps) {
                   />
                   <GearLine
                     item={item}
+                    photoOnly
                     note={
                       isCurrent ? (
                         <span className="availability">Your current gear</span>

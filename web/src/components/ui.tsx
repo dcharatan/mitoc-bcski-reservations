@@ -166,4 +166,12 @@ export function ConfirmDialog({
   );
 }
 
+/** One row of a `<dl className="facts">`. Short ones go side by side if there's room. */
+export const Fact = ({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) => (
+  <div className={wide ? "wide" : undefined}>
+    <dt>{label}</dt>
+    <dd>{children}</dd>
+  </div>
+);
+
 export const Loading = () => <p className="muted">Loading…</p>;

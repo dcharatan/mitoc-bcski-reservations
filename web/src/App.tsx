@@ -28,16 +28,13 @@ function SignedIn() {
   return (
     <>
       <header>
-        <div className="bar">
-          <span className="site">MITOC Ski Reservations</span>
-          <NavLink to="/settings">Settings</NavLink>
-        </div>
         <nav className="tabs">
           <NavLink to="/" end>
             Reservations
           </NavLink>
           <NavLink to="/gear">Browse Gear</NavLink>
           {me.data.isAdmin && <NavLink to="/admin">Admin</NavLink>}
+          <NavLink to="/settings">Settings</NavLink>
         </nav>
       </header>
       <main>
@@ -49,7 +46,6 @@ function SignedIn() {
 
 const SignedOut = () => (
   <main className="narrow">
-    <p className="site">MITOC Ski Reservations</p>
     <Outlet />
   </main>
 );

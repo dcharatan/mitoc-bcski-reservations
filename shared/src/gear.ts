@@ -10,6 +10,8 @@ export interface Reservation extends DateRange {
 export interface GearItem {
   id: string;
   kind: GearKind;
+  /** Only usable gear can be reserved. */
+  condition: "usable" | "broken" | "retired";
   typeName: string;
   model: string;
   /** Size exactly as the gear DB has it. */
@@ -17,6 +19,8 @@ export interface GearItem {
   lengthCm: number | null;
   mondo: number | null;
   picture: string | null;
+  /** In dollars. */
+  deposit: number | null;
   checkedOut: boolean;
   reservations: Reservation[];
 }

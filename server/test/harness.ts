@@ -49,7 +49,7 @@ export class Client {
   }
 }
 
-export async function startApp() {
+export async function startApp(env: Record<string, string> = {}) {
   const upstream = new FakeUpstream(TODAY);
   await new Promise<void>((resolve) => upstream.server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(upstream.server.address() as AddressInfo).port}`;
@@ -63,6 +63,7 @@ export async function startApp() {
       ADMIN_EMAILS: `${ADMIN}, second@example.com`,
       TRIPS_URL: url,
       GEARDB_URL: url,
+      ...env,
     }),
     mailer: { send: (email) => outbox.push(email) },
     today: () => TODAY,
@@ -71,7 +72,7 @@ export async function startApp() {
   const signIn = async (email: string) => {
     const client = new Client(app);
     const before = outbox.length;
-    const response = await client.call("POST", "/api/auth/link", { email });
+    const response = await client.call("POST", "/api/auth/link", { email, turnstile: "harness" });
     if (response.status !== 204) throw new Error(`Couldn't get a link: ${JSON.stringify(response.body)}`);
     const link = outbox.slice(before).find((e) => e.subject.includes("sign-in"));
     if (!link) throw new Error("No link was sent");

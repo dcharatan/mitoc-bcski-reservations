@@ -289,8 +289,16 @@ export class FakeUpstream {
           .map((g) => ({ ...g, type: { id: g.type.id, typeName: g.type.typeName, rentalAmount: 25 } })),
       );
     }
+    // Like the real one, sorted by start date alone. Those that start on the same day come in no particular order, which
+    // can be a different one on every page.
+    const sorted = (approvals: FakeApproval[]) => {
+      const flip = Number(url.searchParams.get("page") ?? 1) % 2 === 0 ? -1 : 1;
+      return approvals.toSorted((a, b) => b.startDate.localeCompare(a.startDate) || flip * (a.id - b.id));
+    };
+    const past = url.searchParams.get("past");
+    const isListed = (a: FakeApproval) => past === null || a.endDate < today === (past === "true");
     if (path === "/approvals/") {
-      return page(this.approvals.filter((a) => url.searchParams.get("past") !== "false" || a.endDate >= today));
+      return page(sorted(this.approvals.filter(isListed)));
     }
     if (path === "/people/") {
       const words = (url.searchParams.get("q") ?? "").toLowerCase().split(" ");
@@ -310,6 +318,11 @@ export class FakeUpstream {
       return person ? send(200, person) : send(404, { detail: "Not found." });
     }
     match = /^\/people\/(\d+)\/approvals\/$/.exec(path);
+    if (match && req.method === "GET") {
+      const theirs = this.approvals.filter((a) => a.renter.id === Number(match![1]) && isListed(a));
+      // Like the real one, it doesn't repeat who the renter is.
+      return page(sorted(theirs).map(({ renter: _, ...rest }) => rest));
+    }
     if (match && req.method === "POST") {
       let raw = "";
       for await (const chunk of req) raw += chunk;

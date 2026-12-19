@@ -81,16 +81,19 @@ export class Auth {
     }
   }
 
+  /**
+   * Links keep working until they expire. Some mail systems (MIT's included) open links to scan them, which would use
+   * up a link that only worked once.
+   */
   signIn(token: string, reply: FastifyReply): void {
-    const now = new Date().toISOString();
     const userId = this.#db
-      .prepare<[string, string, string], number>(
-        "UPDATE login_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
+      .prepare<[string, string], number>(
+        "SELECT user_id FROM login_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
       )
       .pluck()
-      .get(now, sha256(token), now) as number | undefined;
+      .get(sha256(token), new Date().toISOString()) as number | undefined;
     if (userId === undefined) {
-      throw new AppError(400, "bad_link", "This link has expired or was already used. Please ask for a new one.");
+      throw new AppError(400, "bad_link", "This link has expired. Please ask for a new one.");
     }
     const session = randomToken();
     this.#db
@@ -107,7 +110,16 @@ export class Auth {
 
   signOut(request: FastifyRequest, reply: FastifyReply): void {
     const token = request.cookies[COOKIE];
-    if (token) this.#db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+    if (token) {
+      // Their sign-in links too, which may still be in this browser's history.
+      this.#db
+        .prepare(
+          `UPDATE login_tokens SET used_at = ?
+           WHERE used_at IS NULL AND user_id = (SELECT user_id FROM sessions WHERE token_hash = ?)`,
+        )
+        .run(new Date().toISOString(), sha256(token));
+      this.#db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+    }
     void reply.clearCookie(COOKIE, { path: "/" });
   }
 

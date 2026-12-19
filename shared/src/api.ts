@@ -8,6 +8,11 @@ export interface SettingsDto {
   notifyAdmin: boolean;
 }
 
+export interface AuthConfigDto {
+  /** For Cloudflare's spam check on the sign-in page. Null if it's off. */
+  turnstileSiteKey: string | null;
+}
+
 export interface MeDto {
   email: string;
   name: string;
@@ -17,7 +22,9 @@ export interface MeDto {
 }
 
 export interface GearListDto {
+  /** Everything that can be reserved. */
   items: GearItem[];
+  broken: GearItem[];
   fetchedAt: string;
   /** True when the gear DB couldn't be reached and this is an older copy. */
   stale: boolean;

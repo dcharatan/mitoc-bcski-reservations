@@ -7,7 +7,9 @@ import {
   type GearItem,
   type GearKind,
 } from "@bcski/shared";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Fact } from "./ui.tsx";
 
 /** Every word has to appear somewhere in the gear number, model, type or size. */
 export function matchesSearch(item: GearItem, search: string): boolean {
@@ -18,19 +20,125 @@ export function matchesSearch(item: GearItem, search: string): boolean {
     .every((word) => haystack.includes(word));
 }
 
-export function GearLine({ item, note, children }: { item: GearItem; note?: ReactNode; children?: ReactNode }) {
+const CONDITION_LABEL = { broken: "Broken", retired: "Retired" };
+
+interface GearLineProps {
+  item: GearItem;
+  note?: ReactNode;
+  /** Only open the details from the photo, for when clicking the text does something else. */
+  photoOnly?: boolean;
+  children?: ReactNode;
+}
+
+export function GearLine({ item, note, photoOnly, children }: GearLineProps) {
+  const [open, setOpen] = useState(false);
+  const photo = item.picture ? (
+    <img src={item.picture} alt="" loading="lazy" />
+  ) : (
+    <span className="no-picture" aria-hidden />
+  );
+  const text = (
+    <span className="gear-text">
+      <span>
+        <strong>{item.id}</strong> <span className="size">{formatSize(item)}</span>
+      </span>
+      <span className="model">{item.model}</span>
+      {note}
+    </span>
+  );
   return (
     <div className="gear">
-      {item.picture ? <img src={item.picture} alt="" loading="lazy" /> : <div className="no-picture" aria-hidden />}
-      <div className="gear-text">
-        <div>
-          <strong>{item.id}</strong> <span className="size">{formatSize(item)}</span>
-        </div>
-        <div className="model">{item.model}</div>
-        {note}
-      </div>
+      <button
+        type="button"
+        className="gear-open"
+        aria-haspopup="dialog"
+        aria-label={photoOnly ? `Photo and details of ${item.id}` : undefined}
+        onClick={() => setOpen(true)}
+      >
+        {photo}
+        {!photoOnly && text}
+      </button>
+      {photoOnly && text}
       {children}
+      {open && <GearDialog item={item} onClose={() => setOpen(false)} />}
     </div>
+  );
+}
+
+/** A gear number that opens its details. */
+export function GearLink({ item }: { item: GearItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="link" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <strong>{item.id}</strong>
+      </button>
+      {open && <GearDialog item={item} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function GearDialog({ item, onClose }: { item: GearItem; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  const { condition } = item;
+  const reservations = item.reservations.toSorted((a, b) => a.start.localeCompare(b.start));
+
+  // Rendered outside the page, because it may be opened from inside a label or a form.
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="gear-dialog"
+      aria-label={`${item.id}, ${item.model}`}
+      onClose={onClose}
+      // The contents cover the dialog, so this is a click on the backdrop.
+      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+    >
+      <div>
+        <div className="title">
+          <h2>
+            {item.id} · {formatSize(item)}
+          </h2>
+          <button type="button" onClick={() => ref.current?.close()}>
+            Close
+          </button>
+        </div>
+        {item.picture ? (
+          <img src={item.picture} alt={`${item.id}, ${item.model}`} />
+        ) : (
+          <p className="muted">There's no photo of this in the gear database.</p>
+        )}
+        <dl className="facts">
+          {condition !== "usable" && (
+            <Fact label="Condition" wide>
+              {CONDITION_LABEL[condition]}, so it can't be reserved
+            </Fact>
+          )}
+          <Fact label="Model" wide>
+            {item.model}
+          </Fact>
+          <Fact label="Type" wide>
+            {item.typeName}
+          </Fact>
+          {item.deposit !== null && (
+            <Fact label="Deposit" wide>
+              ${item.deposit}
+            </Fact>
+          )}
+          <Fact label="Reserved" wide>
+            {item.checkedOut && <div>Checked out right now</div>}
+            {reservations.map((r) => (
+              <div key={r.start + r.end}>
+                {formatRange(r)}
+                {r.mine && " (by you)"}
+              </div>
+            ))}
+            {!item.checkedOut && reservations.length === 0 && "No upcoming reservations"}
+          </Fact>
+        </dl>
+      </div>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -47,6 +155,14 @@ export const AvailabilityNote = ({ state, suffix = "" }: { state: Availability; 
     {suffix}
   </span>
 );
+
+/** How an item is doing over a period, if it's in use at all. */
+export const GearState = ({ item, period, today }: { item: GearItem; period: DateRange; today: string }) =>
+  item.condition === "usable" ? (
+    <AvailabilityNote state={availability(item, period, today)} />
+  ) : (
+    <span className="availability unusable">{CONDITION_LABEL[item.condition]}</span>
+  );
 
 interface RankerProps {
   kind: GearKind;

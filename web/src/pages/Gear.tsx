@@ -1,9 +1,10 @@
 import { availability, KIND_LABEL, today, type GearItem, type GearKind } from "@bcski/shared";
 import { useState } from "react";
-import { AvailabilityNote, GearLine, matchesSearch } from "../components/gear.tsx";
+import { GearLine, GearState, matchesSearch } from "../components/gear.tsx";
 import { Check, ErrorNotice, Loading, Notice } from "../components/ui.tsx";
-import { useGear } from "../lib/api.ts";
+import { useGear, useRetiredGear } from "../lib/api.ts";
 
+const KINDS = ["ski", "splitboard", "boot"] as const;
 const sizeOf = (item: GearItem) => (item.kind === "boot" ? item.mondo : item.lengthCm);
 
 export function GearPage() {
@@ -15,17 +16,30 @@ export function GearPage() {
   const [max, setMax] = useState<number | null>(null);
   const [date, setDate] = useState(now);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [showBroken, setShowBroken] = useState(true);
+  const [showRetired, setShowRetired] = useState(false);
+  const retired = useRetiredGear(showRetired);
 
   if (gear.error && !gear.data) return <ErrorNotice error={gear.error} />;
   if (!gear.data) return <Loading />;
 
   const day = { start: date || now, end: date || now };
-  const ofKind = gear.data.items.filter((item) => kind === "all" || item.kind === kind);
+  const listed = [
+    ...gear.data.items,
+    ...(showBroken ? gear.data.broken : []),
+    ...((showRetired && retired.data) || []),
+  ].sort(
+    (a, b) =>
+      KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+      (sizeOf(a) ?? Infinity) - (sizeOf(b) ?? Infinity) ||
+      a.id.localeCompare(b.id),
+  );
+  const ofKind = listed.filter((item) => kind === "all" || item.kind === kind);
   const sizes = [...new Set(ofKind.map(sizeOf).filter((s) => s !== null))].sort((a, b) => a - b);
   const unit = kind === "boot" ? "" : " cm";
   const shown = ofKind.filter((item) => {
     if (!matchesSearch(item, search)) return false;
-    if (onlyAvailable && availability(item, day, now) !== "available") return false;
+    if (onlyAvailable && (item.condition !== "usable" || availability(item, day, now) !== "available")) return false;
     if (kind === "all" || (min === null && max === null)) return true;
     const size = sizeOf(item);
     return size !== null && size >= (min ?? 0) && size <= (max ?? Infinity);
@@ -48,7 +62,6 @@ export function GearPage() {
 
   return (
     <>
-      <h1>Browse Gear</h1>
       {gear.data.stale && (
         <Notice kind="warning">
           The gear database can't be reached. This list is from {new Date(gear.data.fetchedAt).toLocaleString()}.
@@ -74,7 +87,7 @@ export function GearPage() {
               }}
             >
               <option value="all">All gear</option>
-              {(["ski", "splitboard", "boot"] as const).map((k) => (
+              {KINDS.map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABEL[k]}
                 </option>
@@ -92,18 +105,30 @@ export function GearPage() {
             <input type="date" min={now} value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
         </div>
-        <Check checked={onlyAvailable} onChange={setOnlyAvailable}>
-          Only show what's available that day
-        </Check>
+        <div className="filter-foot">
+          <div className="options inline">
+            <Check checked={onlyAvailable} onChange={setOnlyAvailable}>
+              Only show what's available that day
+            </Check>
+            <Check checked={showBroken} onChange={setShowBroken}>
+              Show broken
+            </Check>
+            <Check checked={showRetired} onChange={setShowRetired}>
+              Show retired
+            </Check>
+          </div>
+          <span className="muted" aria-live="polite">
+            {shown.length} {shown.length === 1 ? "item" : "items"}
+          </span>
+        </div>
       </div>
-      <p className="muted" aria-live="polite">
-        {shown.length} {shown.length === 1 ? "item" : "items"}
-      </p>
+      <ErrorNotice error={retired.error} />
+      {showRetired && retired.isPending && <Loading />}
       <ul className="gear-list">
         {shown.map((item) => (
           <li key={item.id}>
             <GearLine item={item}>
-              <AvailabilityNote state={availability(item, day, now)} />
+              <GearState item={item} period={day} today={now} />
             </GearLine>
           </li>
         ))}

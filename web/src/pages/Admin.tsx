@@ -13,8 +13,9 @@ import {
   type ReviewDto,
 } from "@bcski/shared";
 import { useMutation } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
+import { SeasonCalendar } from "../components/calendar.tsx";
 import { AssignedList, History, RequestFacts } from "../components/request.tsx";
 import { Check, ErrorNotice, Field, Loading, Notice, StatusBadge } from "../components/ui.tsx";
 import { api, queryClient, useAllRequests, useConnections, useGear, useReview } from "../lib/api.ts";
@@ -30,6 +31,14 @@ export function AdminPage() {
   const [search, setSearch] = useState("");
   // Links in emails point at one request, whatever its status is by now.
   const [status, setStatus] = useState<RequestStatus | "all">(linked ? "all" : "requested");
+
+  // Set to scroll to a request that was opened from the calendar.
+  const [jump, setJump] = useState<number | null>(null);
+  useEffect(() => {
+    if (jump === null) return;
+    document.getElementById(`request-${jump}`)?.scrollIntoView({ block: "start" });
+    setJump(null);
+  }, [jump]);
 
   const all = requests.data ?? [];
   const words = search.toLowerCase().split(/\s+/);
@@ -49,7 +58,9 @@ export function AdminPage() {
   return (
     <>
       <div className="title">
-        <h1>Requests</h1>
+        <h1>
+          Requests {count("requested") > 0 && <span className="badge pending">{count("requested")} pending</span>}
+        </h1>
         <Link className="button" to="/admin/connections">
           Connections
         </Link>
@@ -60,6 +71,15 @@ export function AdminPage() {
           {broken.length > 1 ? "aren't" : "isn't"} connected. <Link to="/admin/connections">Fix this</Link>
         </Notice>
       )}
+      <SeasonCalendar
+        requests={all}
+        onOpenRequest={(id) => {
+          setSearch("");
+          setStatus("all");
+          setOpen(id);
+          setJump(id);
+        }}
+      />
       <div className="filters">
         <div className="filter-row">
           <label className="grow">
@@ -83,7 +103,7 @@ export function AdminPage() {
       {requests.isPending && <Loading />}
       {requests.data && shown.length === 0 && <p className="muted">No requests match.</p>}
       {shown.map((request) => (
-        <article key={request.id} className="card">
+        <article key={request.id} id={`request-${request.id}`} className="card">
           <button
             type="button"
             className="card-toggle"

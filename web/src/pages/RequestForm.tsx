@@ -1,16 +1,17 @@
 import {
+  checkBootSize,
   checkHeight,
-  checkMondo,
   checkWeight,
   emptyProfile,
   emptyTrip,
   findConflict,
   formatDate,
   formatHeight,
-  formatRange,
+  formatWeekend,
   formatWeight,
   GENDER_LABEL,
   holdFor,
+  isDuringWinterSchool,
   ACTIVE_STATUSES,
   addDays,
   TEXT_MAX,
@@ -134,7 +135,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
 
   const height = checkHeight(profile.height);
   const weight = checkWeight(profile.weight);
-  const boot = checkMondo(profile.bootSize);
+  const boot = checkBootSize(profile.bootSize);
   const lengths = [
     ...new Set(inventory.flatMap((g) => (g.kind === input.equipment && g.lengthCm !== null ? [g.lengthCm] : []))),
   ].sort((a, b) => a - b);
@@ -185,32 +186,34 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
       )}
 
       <h2>Trip</h2>
-      <Choice
-        name="equipment"
-        label="Rental type"
-        inline
-        options={[
-          { value: "ski", label: "Ski" },
-          { value: "splitboard", label: "Splitboard" },
-        ]}
-        value={input.equipment}
-        onChange={(equipment) => setProfile({ equipment, skiRanking: [], lengthMin: null, lengthMax: null })}
-        error={error("equipment")}
-      />
-      {isSki && (
-        <fieldset className="field" data-field="wantsSkis">
-          <legend>What are you renting?</legend>
-          <div className="options inline">
-            <Check checked={trip.wantsSkis} onChange={(wantsSkis) => setTrip({ wantsSkis })}>
-              Skis
-            </Check>
-            <Check checked={trip.wantsBoots} onChange={(wants) => setTrip({ wantsBoots: wants })}>
-              Boots
-            </Check>
-          </div>
-          {error("wantsSkis") && <p className="note error">{error("wantsSkis")}</p>}
-        </fieldset>
-      )}
+      <div className="pair stack">
+        <Choice
+          name="equipment"
+          label="Rental type"
+          inline
+          options={[
+            { value: "ski", label: "Ski" },
+            { value: "splitboard", label: "Splitboard" },
+          ]}
+          value={input.equipment}
+          onChange={(equipment) => setProfile({ equipment, skiRanking: [], lengthMin: null, lengthMax: null })}
+          error={error("equipment")}
+        />
+        {isSki && (
+          <fieldset className="field" data-field="wantsSkis">
+            <legend>What are you renting?</legend>
+            <div className="options inline">
+              <Check checked={trip.wantsSkis} onChange={(wantsSkis) => setTrip({ wantsSkis })}>
+                Skis
+              </Check>
+              <Check checked={trip.wantsBoots} onChange={(wants) => setTrip({ wantsBoots: wants })}>
+                Boots
+              </Check>
+            </div>
+            {error("wantsSkis") && <p className="note error">{error("wantsSkis")}</p>}
+          </fieldset>
+        )}
+      </div>
 
       <Choice
         name="period"
@@ -245,7 +248,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
                 const taken = !!findConflict(weekendHold(saturday), active);
                 return (
                   <option key={saturday} value={saturday} disabled={taken}>
-                    {formatRange({ start: saturday, end: addDays(saturday, 1) })}
+                    {formatWeekend(saturday)}
                     {taken && " (already requested)"}
                   </option>
                 );
@@ -287,7 +290,18 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
           </div>
         </>
       )}
-      <Field name="destination" label="Where do you plan on using the gear?" error={error("destination")}>
+      {hold && isDuringWinterSchool(hold) && (
+        <Notice kind="warning">
+          During Winter School, MITOC prioritizes official trips over personal rentals. Your reservation will only be
+          approved if the equipment is not needed for official trips.
+        </Notice>
+      )}
+      <Field
+        name="destination"
+        label="Where do you plan on using the gear?"
+        prompt="Please describe your planned itinerary."
+        error={error("destination")}
+      >
         {(props) => (
           <textarea
             {...props}
@@ -336,40 +350,46 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
           )}
         </Field>
       </div>
-      <Choice
-        name="gender"
-        label={
-          <>
-            Gender{" "}
-            <Help label="Why do we ask for gender?">This is used to match you to men's or women's ski equipment.</Help>
-          </>
-        }
-        inline
-        options={(["M", "F", "X"] as const).map((value) => ({ value, label: GENDER_LABEL[value] }))}
-        value={profile.gender}
-        onChange={(gender) => setProfile({ gender })}
-        error={error("gender")}
-      />
-      {isSki && (
-        <Field
-          name="bootSize"
-          label="Ski boot size (Mondo)"
-          error={error("bootSize")}
-          hint={boot.value ? `= Mondo ${boot.value}` : "Your foot length in centimeters, like 26.5"}
-        >
-          {(props) => (
-            <input
-              {...props}
-              className="short"
-              inputMode="decimal"
-              autoComplete="off"
-              value={profile.bootSize}
-              onChange={(e) => setProfile({ bootSize: e.target.value })}
-              onBlur={onBlur("bootSize")}
-            />
-          )}
-        </Field>
-      )}
+      <div className="pair stack">
+        <Choice
+          name="gender"
+          label={
+            <>
+              Gender{" "}
+              <Help label="Why do we ask for gender?">
+                This is used to match you to men's or women's ski equipment.
+              </Help>
+            </>
+          }
+          inline
+          options={(["M", "F", "X"] as const).map((value) => ({ value, label: GENDER_LABEL[value] }))}
+          value={profile.gender}
+          onChange={(gender) => setProfile({ gender })}
+          error={error("gender")}
+        />
+        {isSki && (
+          <Field
+            name="bootSize"
+            label="Ski boot size"
+            error={error("bootSize")}
+            hint={
+              boot.value
+                ? `${boot.shoe ? "≈" : "="} Mondo ${boot.value}`
+                : "Mondo, like 26.5, or a shoe size, like US M 9, US W 8.5 or EU 42"
+            }
+          >
+            {(props) => (
+              <input
+                {...props}
+                autoComplete="off"
+                value={profile.bootSize}
+                onChange={(e) => setProfile({ bootSize: e.target.value })}
+                onBlur={onBlur("bootSize")}
+              />
+            )}
+          </Field>
+        )}
+      </div>
       <Field
         name="experience"
         label={`${boardWord} experience`}

@@ -1,5 +1,6 @@
 import {
   describeBootPref,
+  describeBootSize,
   describeItems,
   describeSkiPref,
   formatHeight,
@@ -51,7 +52,7 @@ function detailRows(details: RequestDetails, self: string): Row[] {
     ["Height", formatHeight(details.heightCm)],
     ["Weight", formatWeight(details.weightKg)],
     ["Gender", GENDER_LABEL[details.gender]],
-    ["Boot size", details.bootSize === null ? null : `Mondo ${details.bootSize}`],
+    ["Boot size", describeBootSize(details)],
     ["Experience", details.experience],
     ["Boot preference", describeBootPref(details.bootPref)],
     [details.equipment === "ski" ? "Ski preference" : "Board preference", describeSkiPref(details.skiPref)],
@@ -129,7 +130,7 @@ ${footer ? `<p style="margin:0 0 16px;font-size:14px;color:#666">${escape(footer
     const query = next ? `?next=${encodeURIComponent(next)}` : "";
     this.#send(to, {
       subject: "Your sign-in link for MITOC ski reservations",
-      intro: "Use this link to sign in. It works once and expires in 30 minutes.",
+      intro: "Use this link to sign in. It expires in 30 minutes, so don't forward this email.",
       button: { label: "Sign in", url: `${this.#appUrl}/login/verify${query}#${token}` },
       scope: "requests",
       footer: "If you didn't ask for this, you can ignore it. Turning off notifications doesn't affect sign-in links.",

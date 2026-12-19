@@ -38,7 +38,10 @@ const approval = z.object({
   renter: z.object({ id: z.number(), firstName: z.string(), lastName: z.string() }),
   items: z.array(
     z.discriminatedUnion("type", [
-      z.object({ type: z.literal("specificItem"), item: z.object({ gearItem: z.object({ id: z.string() }) }) }),
+      z.object({
+        type: z.literal("specificItem"),
+        item: z.object({ gearItem: z.object({ id: z.string(), type: gearType.nullish() }) }),
+      }),
       z.object({ type: z.literal("gearType"), item: z.object({ quantity: z.number(), gearType }) }),
     ]),
   ),
@@ -66,6 +69,18 @@ export interface NewApproval {
   endDate: string;
   note: string;
   gearIds: string[];
+}
+
+/** An approval that has to be in the gear DB, because we made it. */
+export interface KnownApproval {
+  approvalId: number;
+  personId: number;
+}
+
+export interface ApprovalList {
+  approvals: GeardbApproval[];
+  /** False if the gear DB says that there are more. */
+  complete: boolean;
 }
 
 /** Groups whose members may approve restricted gear, per the gear DB's own front end. */
@@ -126,25 +141,35 @@ export class GeardbClient {
     return { token: body.data.csrfToken, cookie };
   }
 
-  /** Fetch every page of a list. */
+  /** Fetch a list page by page, up to the first item for which `stop` is true. */
+  async #pages<T extends { id: string | number }>(
+    path: string,
+    params: Record<string, string>,
+    schema: z.ZodType<T>,
+    stop: (item: T) => boolean = () => false,
+  ): Promise<{ count: number; items: Map<T["id"], T> }> {
+    const page = z.object({ count: z.number(), results: z.array(schema) });
+    const items = new Map<T["id"], T>();
+    let read = 0;
+    for (let n = 1; ; n++) {
+      const query = new URLSearchParams({ ...params, ...(n > 1 && { page: String(n) }) });
+      const result = page.safeParse(await this.#call("GET", `${path}?${query}`));
+      if (!result.success) throw new UpstreamError("geardb", `${path}: ${z.prettifyError(result.error)}`);
+      const { count, results } = result.data;
+      for (const item of results) items.set(item.id, item);
+      read += results.length;
+      if (read >= count || results.length === 0 || n === MAX_PAGES || results.some(stop)) return { count, items };
+    }
+  }
+
   async #list<T extends { id: string | number }>(
     path: string,
     params: Record<string, string>,
     schema: z.ZodType<T>,
   ): Promise<T[]> {
-    const page = z.object({ count: z.number(), results: z.array(schema) });
-    const found = new Map<string | number, T>();
-    for (let n = 1; n <= MAX_PAGES; n++) {
-      const query = new URLSearchParams({ ...params, ...(n > 1 && { page: String(n) }) });
-      const result = page.safeParse(await this.#call("GET", `${path}?${query}`));
-      if (!result.success) throw new UpstreamError("geardb", `${path}: ${z.prettifyError(result.error)}`);
-      const before = found.size;
-      for (const item of result.data.results) found.set(item.id, item);
-      if (found.size >= result.data.count) return [...found.values()];
-      if (found.size === before) break;
-    }
-    // Acting on a partial list could double-book gear.
-    throw new UpstreamError("geardb", `${path}: incomplete list (${found.size} items)`);
+    const { count, items } = await this.#pages(path, params, schema);
+    if (items.size < count) throw new UpstreamError("geardb", `${path}: got ${items.size} of ${count} items`);
+    return [...items.values()];
   }
 
   /** Who a token belongs to, or null if it isn't valid. */
@@ -161,8 +186,8 @@ export class GeardbClient {
     return z.array(gearType).parse(await this.#call("GET", "/gear-types/"));
   }
 
-  async gearOfType(type: GeardbType): Promise<GeardbItem[]> {
-    const items = await this.#list("/gear/", { gearTypes: String(type.id), retired: "false" }, gear);
+  async gearOfType(type: GeardbType, { retired }: { retired: boolean }): Promise<GeardbItem[]> {
+    const items = await this.#list("/gear/", { gearTypes: String(type.id), retired: String(retired) }, gear);
     return items.map((i) => ({
       ...i,
       // The type that comes with each item lacks the shorthand.
@@ -172,9 +197,36 @@ export class GeardbClient {
     }));
   }
 
-  /** Approvals that haven't ended yet. */
-  async approvals(): Promise<GeardbApproval[]> {
-    return this.#list("/approvals/", { past: "false" }, approval);
+  /**
+   * Approvals that haven't ended yet.
+   *
+   * The gear DB sorts them by start date alone. Past the first page, some that start on the same day can come up twice
+   * while others never do. `known` ones that were left out are looked up by their renter instead.
+   */
+  async approvals(known: readonly KnownApproval[]): Promise<ApprovalList> {
+    const { count, items } = await this.#pages("/approvals/", { past: "false" }, approval);
+    for (const { approvalId, personId } of known) {
+      if (items.size >= count) break;
+      if (items.has(approvalId)) continue;
+      for (const found of await this.approvalsFor(personId)) items.set(found.id, found);
+    }
+    return { approvals: [...items.values()], complete: items.size >= count };
+  }
+
+  /** One person's approvals that haven't ended yet. */
+  async approvalsFor(personId: number): Promise<GeardbApproval[]> {
+    const path = `/people/${personId}/approvals/`;
+    const { items } = await this.#pages(path, { past: "false" }, approval.omit({ renter: true }));
+    const renter = items.size > 0 && (await this.person(personId));
+    return renter ? [...items.values()].map((a) => ({ ...a, renter })) : [];
+  }
+
+  /** Approvals starting since a day, including ones that have ended. Only for display: a few could be missing. */
+  async approvalsSince(start: string): Promise<GeardbApproval[]> {
+    // These lists are split into pages at different points, so what one leaves out the other usually has.
+    const filters: Record<string, string>[] = [{ past: "true" }, {}];
+    const lists = filters.map((params) => this.#pages("/approvals/", params, approval, (a) => a.startDate < start));
+    return [...new Map((await Promise.all(lists)).flatMap(({ items }) => [...items])).values()];
   }
 
   /** The search looks at names and at primary and alternate emails. */

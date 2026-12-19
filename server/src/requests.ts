@@ -7,12 +7,13 @@ import {
   describeItems,
   findConflict,
   overlaps,
-  today,
+  seasonOf,
   validateRequest,
   type ActiveRequest,
   type AdminRequestDto,
   type ApproveInput,
   type AssignedGear,
+  type CalendarDto,
   type GearItem,
   type GeardbPersonDto,
   type ProfileInput,
@@ -62,7 +63,7 @@ const OPEN: readonly RequestStatus[] = ["requested", "info_required"];
 
 const conflict = (code: string, message: string) => new AppError(409, code, message);
 
-const fullName = (p: GeardbPerson) => `${p.firstName} ${p.lastName}`;
+const fullName = (p: Pick<GeardbPerson, "firstName" | "lastName">) => `${p.firstName} ${p.lastName}`;
 
 const toPerson = (p: GeardbPerson): GeardbPersonDto => ({
   id: p.id,
@@ -112,7 +113,7 @@ export class Requests {
     geardb: GeardbClient;
     emails: Emails;
     appUrl: string;
-    today?: () => string;
+    today: () => string;
   }) {
     this.#db = deps.db;
     this.#users = deps.users;
@@ -121,7 +122,7 @@ export class Requests {
     this.#geardb = deps.geardb;
     this.#emails = deps.emails;
     this.#appUrl = deps.appUrl;
-    this.#today = deps.today ?? (() => today());
+    this.#today = deps.today;
   }
 
   /** Run gear DB changes one at a time, so that two people can't be given the same skis. */
@@ -216,6 +217,42 @@ export class Requests {
           !approvals.has(row.approval_id!),
       };
     });
+  }
+
+  /** Everything reserved this season, including approvals that weren't made here. */
+  async calendar(): Promise<CalendarDto> {
+    const season = seasonOf(this.#today());
+    const snapshot = await this.#inventory.viewSeason();
+    const requestIds = new Map(
+      this.#db
+        .prepare<[], { id: number; approval_id: number }>(
+          "SELECT id, approval_id FROM requests WHERE approval_id IS NOT NULL",
+        )
+        .all()
+        .map((r) => [r.approval_id, r.id]),
+    );
+    // Already replaced by another approval, so these would count twice.
+    const replaced = new Set(this.#db.prepare("SELECT approval_id FROM stale_approvals").pluck().all());
+    const totals = { ski: 0, splitboard: 0, boot: 0 };
+    for (const item of snapshot.items()) totals[item.kind]++;
+    return {
+      ...season,
+      totals,
+      complete: snapshot.complete,
+      reservations: snapshot.approvals
+        .filter((a) => overlaps({ start: a.startDate, end: a.endDate }, season) && !replaced.has(a.id))
+        .map((a) => ({
+          id: a.id,
+          start: a.startDate,
+          end: a.endDate,
+          renter: fullName(a.renter),
+          requestId: requestIds.get(a.id) ?? null,
+          note: a.note?.trim() || null,
+          items: snapshot.itemsOf(a),
+        }))
+        .filter((r) => r.items.length > 0)
+        .sort((a, b) => a.start.localeCompare(b.start) || a.renter.localeCompare(b.renter)),
+    };
   }
 
   /** Gear DB approvals made for this user's requests. */
@@ -494,6 +531,13 @@ export class Requests {
     options: { allowMissingSkins?: boolean; swapping?: AssignedGear; exceptApproval?: number },
   ): AssignedGear {
     const { swapping, exceptApproval } = options;
+    if (!snapshot.complete) {
+      throw new AppError(
+        503,
+        "approvals_incomplete",
+        "The gear database left out some approvals when it listed them, so this gear might be taken already. Please try again later, or ask an admin to check there.",
+      );
+    }
     // A swap may go between skis and splitboards; an approval has to match what was asked for.
     const kinds = swapping ? (["ski", "splitboard"] as const) : ([details.equipment] as const);
     for (const [id, allowed] of [
@@ -602,7 +646,8 @@ export class Requests {
       if (!(error instanceof UpstreamError) || error.needsToken) throw error;
       failure = error;
     }
-    const created = (await this.#inventory.freshApprovals()).find((a) => a.note?.includes(`[${reference}]`));
+    this.#inventory.clear();
+    const created = (await this.#geardb.approvalsFor(personId)).find((a) => a.note?.includes(`[${reference}]`));
     if (created) return created.id;
     throw failure ?? new UpstreamError("geardb", `Approval ${reference} was accepted but isn't listed`);
   }
@@ -672,16 +717,20 @@ const byCloseness = (value: (item: GearItem) => number | null, target: number) =
 const inRankedOrder = (ranking: string[], free: GearItem[]) =>
   ranking.filter((id) => free.some((item) => item.id === id));
 
-/** MITOC recommends skis between shoulder and chin height, which is roughly 81–88% of body height. */
-const SKI_LENGTH_RATIO = 0.85;
+/**
+ * The length to suggest, as a share of the renter's height. Skis usually reach somewhere between the chin (87%) and the
+ * top of the head; boards are shorter. MITOC's website says shoulder to chin for skis, but that leaves tall people on
+ * skis that are far too short.
+ */
+const LENGTH_RATIO = { ski: 0.93, splitboard: 0.85 } as const;
 
-function suggestSkis(free: GearItem[], { skiPref, heightCm }: RequestDetails): string[] {
+function suggestSkis(free: GearItem[], { skiPref, heightCm, equipment }: RequestDetails): string[] {
   if (skiPref?.mode === "ranked") return inRankedOrder(skiPref.ranking, free);
   const inRange =
     skiPref?.mode === "length"
       ? free.filter((i) => i.lengthCm !== null && i.lengthCm >= skiPref.min && i.lengthCm <= skiPref.max)
       : free.filter((i) => i.lengthCm !== null);
-  return inRange.sort(byCloseness((i) => i.lengthCm, heightCm * SKI_LENGTH_RATIO)).map((i) => i.id);
+  return inRange.sort(byCloseness((i) => i.lengthCm, heightCm * LENGTH_RATIO[equipment])).map((i) => i.id);
 }
 
 function suggestBoots(free: GearItem[], { bootPref, bootSize }: RequestDetails): string[] {

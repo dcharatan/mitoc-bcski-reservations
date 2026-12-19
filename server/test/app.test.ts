@@ -1,4 +1,4 @@
-import type { AdminRequestDto, GearListDto, RequestDto, ReviewDto } from "@bcski/shared";
+import type { AdminRequestDto, CalendarDto, GearItem, GearListDto, RequestDto, ReviewDto } from "@bcski/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN, APP_URL, Client, skiRequest, startApp } from "./harness.ts";
 
@@ -50,12 +50,43 @@ describe("signing in", () => {
     expect((await robin.call("GET", "/api/me")).body).toMatchObject({ name: "Robin Renter", isAdmin: false });
   });
 
-  it("accepts each link once", async () => {
-    const visitor = new Client(h.app);
-    await visitor.call("POST", "/api/auth/link", { email: "robin@example.com" });
-    const token = /#([\w-]+)/.exec(h.outbox.at(-1)!.text)![1];
-    expect((await visitor.call("POST", "/api/auth/verify", { token })).status).toBe(204);
-    expect((await new Client(h.app).call("POST", "/api/auth/verify", { token })).body.error).toBe("bad_link");
+  describe("with a link", () => {
+    let token: string;
+    const open = (client = new Client(h.app)) => client.call("POST", "/api/auth/verify", { token });
+
+    beforeEach(async () => {
+      await new Client(h.app).call("POST", "/api/auth/link", { email: "robin@example.com" });
+      token = /#([\w-]+)/.exec(h.outbox.at(-1)!.text)![1]!;
+    });
+    afterEach(() => void vi.useRealTimers());
+
+    it("still works after a mail scanner has opened it", async () => {
+      expect((await open()).status).toBe(204);
+      const visitor = new Client(h.app);
+      expect((await open(visitor)).status).toBe(204);
+      expect((await visitor.call("GET", "/api/me")).body).toMatchObject({ email: "robin@example.com" });
+    });
+
+    it("stops working after half an hour", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 29 * 60_000 });
+      expect((await open()).status).toBe(204);
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      expect((await open()).body.error).toBe("bad_link");
+    });
+
+    it("stops working when they sign out, but nobody else's does", async () => {
+      const sam = await h.signIn("sam@example.com");
+      await sam.call("POST", "/api/auth/logout");
+      const visitor = new Client(h.app);
+      expect((await open(visitor)).status).toBe(204);
+      await visitor.call("POST", "/api/auth/logout");
+      expect((await open()).body.error).toBe("bad_link");
+    });
+
+    it("has to be a real one", async () => {
+      token = "made-up";
+      expect((await open()).body.error).toBe("bad_link");
+    });
   });
 
   it("signs out", async () => {
@@ -92,6 +123,67 @@ describe("signing in", () => {
     const response = await robin.call("POST", "/api/auth/logout", undefined, { origin: "https://evil.example" });
     expect(response.status).toBe(403);
   });
+});
+
+describe("Turnstile", () => {
+  const realFetch = globalThis.fetch;
+  const askCloudflare = vi.fn<(body: { secret: string; response: string }) => object>();
+  let protectedApp: Harness;
+  const askForLink = (turnstile?: string) =>
+    new Client(protectedApp.app).call("POST", "/api/auth/link", { email: ADMIN, turnstile });
+
+  beforeEach(async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+      String(url) === "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+        ? Response.json(askCloudflare(JSON.parse(init!.body as string)))
+        : realFetch(url, init),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    askCloudflare.mockReturnValue({ success: true, "error-codes": [] });
+    protectedApp = await startApp({ TURNSTILE_SITE_KEY: "site-key", TURNSTILE_SECRET_KEY: "secret-key" });
+    askCloudflare.mockClear();
+    protectedApp.outbox.length = 0;
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await protectedApp.close();
+  });
+
+  it("only sends a link once Cloudflare has confirmed the token", async () => {
+    expect((await askForLink("token")).status).toBe(204);
+    expect(askCloudflare).toHaveBeenCalledWith({ secret: "secret-key", response: "token" });
+    expect(protectedApp.outbox).toHaveLength(1);
+  });
+
+  it("refuses missing, used and made-up tokens", async () => {
+    expect((await askForLink()).body.error).toBe("turnstile");
+    expect(askCloudflare).not.toHaveBeenCalled();
+    askCloudflare.mockReturnValue({ success: false, "error-codes": ["timeout-or-duplicate"] });
+    expect((await askForLink("used")).body.error).toBe("turnstile");
+    expect(protectedApp.outbox).toEqual([]);
+  });
+
+  it("doesn't blame the visitor, or let them through, when the check itself is broken", async () => {
+    askCloudflare.mockReturnValue({ success: false, "error-codes": ["invalid-input-secret"] });
+    expect((await askForLink("token")).body.error).toBe("turnstile_unavailable");
+    askCloudflare.mockImplementation(() => {
+      throw new TypeError("fetch failed");
+    });
+    expect((await askForLink("token")).body.error).toBe("turnstile_unavailable");
+    expect(protectedApp.outbox).toEqual([]);
+  });
+
+  it("tells the page to show the widget, and lets it load, only when it's on", async () => {
+    const on = await new Client(protectedApp.app).call("GET", "/api/auth/config");
+    expect(on.body).toEqual({ turnstileSiteKey: "site-key" });
+    expect(on.headers["content-security-policy"]).toMatch(/script-src 'self' https:\/\/challenges\.cloudflare\.com;/);
+    const off = await new Client(h.app).call("GET", "/api/auth/config");
+    expect(off.body).toEqual({ turnstileSiteKey: null });
+    expect(off.headers["content-security-policy"]).not.toContain("cloudflare");
+  });
+
+  it("needs both keys", () =>
+    expect(startApp({ TURNSTILE_SITE_KEY: "site-key" })).rejects.toThrow(/TURNSTILE_SECRET_KEY/));
 });
 
 describe("changing addresses", () => {
@@ -250,6 +342,100 @@ describe("gear", () => {
   });
 });
 
+describe("gear that can't go out", () => {
+  const ids = (items: GearItem[]) => items.map((i) => i.id);
+
+  it("lists broken and retired gear apart from what can be reserved", async () => {
+    const { items, broken } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    expect(ids(broken)).toEqual(["AS-20-09"]);
+    expect(broken[0]!.condition).toBe("broken");
+    const retired = (await robin.call("GET", "/api/gear/retired")).body as GearItem[];
+    expect(ids(retired)).toEqual(["AS-20-10"]);
+    expect(retired[0]!.condition).toBe("retired");
+    expect(ids(items)).not.toContain("AS-20-09");
+    expect(ids(items)).not.toContain("AS-20-10");
+  });
+
+  it("never lists missing gear", async () => {
+    Object.assign(h.upstream.item("AS-20-09"), { missing: "2026-12-01" });
+    expect(((await robin.call("GET", "/api/gear")).body as GearListDto).broken).toEqual([]);
+  });
+
+  it("is only for people who are signed in", async () =>
+    expect((await new Client(h.app).call("GET", "/api/gear/retired")).status).toBe(401));
+});
+
+describe("the calendar", () => {
+  const calendar = async () => (await h.admin.call("GET", "/api/admin/calendar")).body as CalendarDto;
+
+  it("shows reservations made here along with manual ones", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    const { start, end, totals, reservations, complete } = await calendar();
+    expect({ start, end, totals, complete }).toEqual({
+      start: "2026-12-13",
+      end: "2027-05-01",
+      totals: { ski: 8, splitboard: 3, boot: 17 },
+      complete: true,
+    });
+    expect(reservations.map((r) => [r.renter, r.requestId, r.items.map((i) => i.id ?? `any ${i.label}`)])).toEqual([
+      ["Olive Other", null, ["AS-20-03", "AB-21-09"]],
+      ["Olive Other", null, ["any Splitboard"]],
+      ["Robin Renter", id, ["AS-20-02", "AB-21-08", "SK-23-31"]],
+    ]);
+  });
+
+  it("includes approvals that ended earlier this season, but nothing from before or without ski gear", async () => {
+    h.upstream.approve(3, ["AS-20-01"], "2026-12-08", "2026-12-15", "By hand");
+    h.upstream.approve(3, ["AS-20-01"], "2026-12-01", "2026-12-12");
+    h.upstream.approve(3, ["TN-19-01"], "2026-12-20", "2026-12-22");
+    const sams = (await calendar()).reservations.filter((r) => r.renter === "Sam Skier");
+    expect(sams).toMatchObject([{ start: "2026-12-08", requestId: null, note: "By hand" }]);
+  });
+
+  it("doesn't count gear twice while an approval that was replaced is waiting to be deleted", async () => {
+    const { id } = (await submit(robin)).body;
+    await approve(id);
+    h.upstream.failDeletes = true;
+    await robin.call("POST", `/api/requests/${id}/modify`, { ski: "AS-20-04", boots: "AB-21-08" });
+    const robins = (await calendar()).reservations.filter((r) => r.renter === "Robin Renter");
+    expect(robins.map((r) => r.items[0]!.id)).toEqual(["AS-20-04"]);
+  });
+
+  it("is only for admins", async () => expect((await robin.call("GET", "/api/admin/calendar")).status).toBe(403));
+});
+
+describe("when the gear database leaves approvals out of its list", () => {
+  /**
+   * It sorts them by start date, latest first, 20 to a page. These fill up most of the first page, so that the break
+   * falls among the ones that start on January 7, of which there are two to begin with.
+   */
+  const fillFirstPage = (count: number) => {
+    for (let i = 0; i < count; i++) h.upstream.approve(4, ["TN-19-01"], "2027-01-21", "2027-01-26");
+  };
+
+  it("finds its own", async () => {
+    const { id } = (await submit(robin)).body;
+    fillFirstPage(18);
+    expect((await approve(id)).status).toBe(204);
+    expect(ours()).toEqual([["AS-20-02", "AB-21-08", "SK-23-31"]]);
+    const request = ((await h.admin.call("GET", "/api/admin/requests")).body as AdminRequestDto[])[0]!;
+    expect(request).toMatchObject({ status: "approved", approvalMissing: false });
+    const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    expect(items.find((i) => i.id === "AS-20-02")!.reservations).toMatchObject([{ mine: true }]);
+    expect(((await h.admin.call("GET", "/api/admin/calendar")).body as CalendarDto).complete).toBe(true);
+  });
+
+  it("won't promise gear that might be taken, but still shows everything else", async () => {
+    const { id } = (await submit(robin)).body;
+    fillFirstPage(19);
+    expect((await approve(id)).body.error).toBe("approvals_incomplete");
+    expect(ours()).toEqual([]);
+    expect((await robin.call("GET", "/api/gear")).status).toBe(200);
+    expect(((await h.admin.call("GET", "/api/admin/calendar")).body as CalendarDto).complete).toBe(false);
+  });
+});
+
 describe("making requests", () => {
   it("stores the request and emails every admin with the outstanding count", async () => {
     const { status, body } = await submit(robin);
@@ -290,6 +476,12 @@ describe("making requests", () => {
     expect(await saved()).toMatchObject({ height: "5'10", bootSize: "26.5" });
   });
 
+  it("accepts shoe sizes, and tells the admins that it converted one", async () => {
+    const { details } = (await submit(robin, { bootSize: "US M 8.5" })).body;
+    expect(details).toMatchObject({ bootSize: 26.5, shoeSize: "US M 8.5" });
+    expect(h.outbox.at(-1)!.text).toContain("Boot size: Mondo 26.5 (from US M 8.5)");
+  });
+
   it("frees the dates again when cancelled", async () => {
     const { id } = (await submit(robin)).body;
     expect((await robin.call("POST", `/api/requests/${id}/cancel`)).status).toBe(204);
@@ -315,6 +507,18 @@ describe("deciding", () => {
     expect(review.person).toMatchObject({ id: 2, name: "Robin Renter", membershipExpires: "2027-09-01" });
     expect(review.skins["AS-20-08"]!.problem).toMatch(/No skins/);
     expect(review.typeApprovals).toEqual([]);
+  });
+
+  it.each([
+    ["5'2", "AS-20-01", 148],
+    ["5'10", "AS-20-07", 165],
+    ["6'6", "AS-20-05", 176],
+  ])("suggests skis that suit somebody who is %s", async (height, best, lengthCm) => {
+    const { id } = (await submit(robin, { height })).body;
+    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
+    expect(review.suggestedSkis[0]).toBe(best);
+    const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    expect(items.find((i) => i.id === best)!.lengthCm).toBe(lengthCm);
   });
 
   it("warns about approvals by type that might take the same gear", async () => {

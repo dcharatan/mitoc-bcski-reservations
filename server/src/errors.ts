@@ -29,7 +29,7 @@ export class UpstreamError extends AppError {
       503,
       needsToken ? "upstream_token" : "upstream_unavailable",
       needsToken
-        ? `This site has lost its connection to ${SITE[service]}. The admins need to renew it.`
+        ? `This site isn't connected to ${SITE[service]}. An admin needs to sign in with their admin address and connect it.`
         : `Couldn't reach ${SITE[service]}. Please try again in a few minutes.`,
     );
     this.service = service;

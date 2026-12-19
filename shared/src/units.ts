@@ -88,6 +88,62 @@ export function parseMondo(text: string): number | null {
   return n >= 200 && n <= 320 ? n / 10 : n;
 }
 
+type ShoeSystem = "US M" | "US W" | "UK" | "EU";
+
+export interface ShoeSize {
+  system: ShoeSystem;
+  size: number;
+}
+
+/**
+ * Usual conversions from shoe size to foot length. Brands differ by about half a
+ * size, EU sizes most of all.
+ */
+const SHOE_TO_MONDO: Record<ShoeSystem, (size: number) => number> = {
+  "US M": (n) => n + 18,
+  "US W": (n) => n + 17,
+  UK: (n) => n + 19,
+  EU: (n) => n / 1.5 - 1,
+};
+
+const SHOE_WORDS: Record<string, "US" | "UK" | "EU" | "M" | "W" | ""> = {
+  ...Object.fromEntries(["us", "usa"].map((w) => [w, "US"])),
+  ...Object.fromEntries(["uk", "gb"].map((w) => [w, "UK"])),
+  ...Object.fromEntries(["eu", "eur", "euro", "european"].map((w) => [w, "EU"])),
+  ...Object.fromEntries(["m", "men", "mens", "man", "mans", "male"].map((w) => [w, "M"])),
+  ...Object.fromEntries(["w", "women", "womens", "woman", "womans", "wmns", "f", "female"].map((w) => [w, "W"])),
+  ...Object.fromEntries(["size", "shoe", "shoes"].map((w) => [w, ""])),
+};
+
+/**
+ * Parse a shoe size that says what system it's in, in any order: "US M 9",
+ * "women's 8.5", "43 EU". Sizes for men or women are taken to be US ones.
+ * "US" alone is ambiguous, so that gives "men-or-women".
+ */
+export function parseShoeSize(text: string): ShoeSize | "men-or-women" | null {
+  const t = clean(text)
+    .replace(/\s*(?:½|1\/2)/, ".5")
+    .replace(/(?<=[a-z])[.']/g, "");
+  const numbers = t.match(/\d+(?:\.\d+)?/g);
+  if (numbers?.length !== 1) return null;
+  const words = t
+    .replace(numbers[0]!, " ")
+    .split(/[\s,()/-]+/)
+    .filter(Boolean);
+  const meanings = new Set<string>();
+  for (const word of words) {
+    if (!Object.hasOwn(SHOE_WORDS, word)) return null;
+    meanings.add(SHOE_WORDS[word]!);
+  }
+  const systems = (["US", "UK", "EU"] as const).filter((system) => meanings.has(system));
+  const sexes = (["M", "W"] as const).filter((sex) => meanings.has(sex));
+  if (systems.length > 1 || sexes.length > 1 || systems.length + sexes.length === 0) return null;
+  const size = Number(numbers[0]);
+  const [system = "US"] = systems;
+  if (system !== "US") return { system, size };
+  return sexes[0] ? { system: `US ${sexes[0]}`, size } : "men-or-women";
+}
+
 type Parsed = { value: number; error?: undefined } | { value?: undefined; error: string };
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -118,14 +174,30 @@ export function checkWeight(text: string): Parsed {
   return { value: round1(kg) };
 }
 
-export function checkMondo(text: string): Parsed {
+const SHOE_EXAMPLES = "US M 9, US W 8.5, UK 8 or EU 42";
+
+/** A bare number is a Mondo size. `shoe` is set if it was converted from a shoe size. */
+export function checkBootSize(
+  text: string,
+): { value: number; shoe: string | null; error?: undefined } | { value?: undefined; shoe?: undefined; error: string } {
   if (!text.trim()) return { error: "Enter a boot size." };
-  const size = parseMondo(text);
-  if (size === null) return { error: "Couldn't read that size. Enter a Mondo size, like 26.5." };
-  if (size < MONDO.min || size > MONDO.max) {
-    return { error: `Mondo sizes run from ${MONDO.min} to ${MONDO.max}. Check that this isn't a US or EU size.` };
+  const mondo = parseMondo(text);
+  if (mondo !== null) {
+    return mondo >= MONDO.min && mondo <= MONDO.max
+      ? { value: round1(mondo), shoe: null }
+      : {
+          error: `Mondo sizes run from ${MONDO.min} to ${MONDO.max}. For a shoe size, write it like ${SHOE_EXAMPLES}.`,
+        };
   }
-  return { value: round1(size) };
+  const shoe = parseShoeSize(text);
+  if (shoe === null) return { error: `Couldn't read that size. Try 26.5 for Mondo, or ${SHOE_EXAMPLES}.` };
+  if (shoe === "men-or-women") return { error: "Is that a men's or women's size? Write it like US M 9 or US W 8.5." };
+  const label = `${shoe.system} ${shoe.size}`;
+  const value = Math.round(SHOE_TO_MONDO[shoe.system](shoe.size) * 2) / 2;
+  if (value < MONDO.min || value > MONDO.max) {
+    return { error: `${label} would be Mondo ${value}, which doesn't look right. Check the size.` };
+  }
+  return { value, shoe: label };
 }
 
 export function formatHeight(cm: number): string {

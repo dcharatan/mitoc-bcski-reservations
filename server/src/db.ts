@@ -37,6 +37,7 @@ const MIGRATIONS = [
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    -- Set when they sign out, after which the link no longer works.
     used_at TEXT
   );
 

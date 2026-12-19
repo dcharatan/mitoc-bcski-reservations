@@ -1,4 +1,4 @@
-import type { GearKind, GearReportDto, GearSummary } from "@bcski/shared";
+import type { GearItem, GearKind, GearReportDto, GearSummary } from "@bcski/shared";
 import type { GeardbItem, GeardbType } from "./upstream/geardb.ts";
 
 /**
@@ -12,9 +12,16 @@ export function classify(type: Pick<GeardbType, "shorthand" | "typeName">): Gear
   return null;
 }
 
-/** Gear that can't go out: hidden everywhere. */
-export const isUsable = (item: Pick<GeardbItem, "broken" | "missing" | "retired">) =>
-  !item.broken && !item.missing && !item.retired;
+type Flags = Pick<GeardbItem, "broken" | "missing" | "retired">;
+
+/** Null for missing gear, which isn't shown to anybody. */
+export function conditionOf({ broken, missing, retired }: Flags): GearItem["condition"] | null {
+  if (retired) return "retired";
+  if (missing) return null;
+  return broken ? "broken" : "usable";
+}
+
+export const isUsable = (item: Flags) => conditionOf(item) === "usable";
 
 /** Ski or board length. Prefers the size field, then falls back to the specification. */
 export function parseLengthCm(size: string, specification: string): number | null {

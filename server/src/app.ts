@@ -3,7 +3,14 @@ import { fileURLToPath } from "node:url";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
-import { TEXT_MAX, type ApiError, type GearListDto, type MeDto } from "@bcski/shared";
+import {
+  TEXT_MAX,
+  today as currentDay,
+  type ApiError,
+  type AuthConfigDto,
+  type GearListDto,
+  type MeDto,
+} from "@bcski/shared";
 import fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { Auth } from "./auth.ts";
@@ -16,7 +23,8 @@ import { Inventory } from "./inventory.ts";
 import { Emails, type NotificationScope } from "./mail/emails.ts";
 import { createMailer, type Mailer } from "./mail/mailer.ts";
 import { Requests } from "./requests.ts";
-import { GeardbClient } from "./upstream/geardb.ts";
+import { GeardbClient, type KnownApproval } from "./upstream/geardb.ts";
+import { checkTurnstile, TURNSTILE_ORIGIN } from "./turnstile.ts";
 import { TripsClient } from "./upstream/trips.ts";
 import { Users, type User } from "./users.ts";
 
@@ -65,14 +73,26 @@ export interface AppOptions {
   today?: () => string;
 }
 
-export async function buildApp({ config, mailer = createMailer(config), today }: AppOptions): Promise<FastifyInstance> {
+export async function buildApp({
+  config,
+  mailer = createMailer(config),
+  today = () => currentDay(),
+}: AppOptions): Promise<FastifyInstance> {
   const db = openDb(config.DATABASE_PATH);
   const users = new Users(db, config.ADMIN_EMAILS);
   const connections = new Connections(db, config.APP_SECRET);
   const emails = new Emails(mailer, config.APP_URL, config.APP_SECRET);
   const trips = new TripsClient(config.TRIPS_URL, () => connections.token("trips"));
   const geardb = new GeardbClient(config.GEARDB_URL, () => connections.token("geardb"));
-  const inventory = new Inventory(geardb, (error) => connections.noteFailure(error));
+  const ourApprovals = db.prepare<[string], KnownApproval>(
+    `SELECT approval_id AS approvalId, geardb_person_id AS personId FROM requests JOIN users ON users.id = user_id
+     WHERE status = 'approved' AND hold_end >= ? AND geardb_person_id IS NOT NULL`,
+  );
+  const inventory = new Inventory(geardb, {
+    known: () => ourApprovals.all(today()),
+    today,
+    onError: (error) => connections.noteFailure(error),
+  });
   const requests = new Requests({
     db,
     users,
@@ -81,7 +101,7 @@ export async function buildApp({ config, mailer = createMailer(config), today }:
     geardb,
     emails,
     appUrl: config.APP_URL,
-    ...(today && { today }),
+    today,
   });
   const auth = new Auth({ db, users, trips, emails, connections, config });
   connections.onLost = (service) => emails.connectionLost(users.adminsToNotify(), service);
@@ -120,10 +140,20 @@ export async function buildApp({ config, mailer = createMailer(config), today }:
     return reply.status(status).send(body);
   });
 
+  const turnstileSource = config.TURNSTILE_SITE_KEY ? TURNSTILE_ORIGIN : "";
+  const contentSecurityPolicy = [
+    "default-src 'self'",
+    "img-src 'self' https: data:",
+    "style-src 'self' 'unsafe-inline'",
+    `script-src 'self' ${turnstileSource}`.trim(),
+    `frame-src ${turnstileSource || "'none'"}`,
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "base-uri 'none'",
+  ].join("; ");
   app.addHook("onRequest", async (request, reply) => {
     void reply.headers({
-      "Content-Security-Policy":
-        "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+      "Content-Security-Policy": contentSecurityPolicy,
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
       ...(config.secureCookies && { "Strict-Transport-Security": "max-age=31536000" }),
@@ -139,11 +169,18 @@ export async function buildApp({ config, mailer = createMailer(config), today }:
 
   const strict = { config: { rateLimit: { max: 10, timeWindow: "10 minutes" } } };
 
+  app.get("/api/auth/config", (): AuthConfigDto => ({ turnstileSiteKey: config.TURNSTILE_SITE_KEY || null }));
+
   app.post("/api/auth/link", strict, async (request, reply) => {
-    const { email, next } = parse(
-      z.object({ email: z.email("Enter a valid email address."), next: z.string().max(200).nullish() }),
+    const { email, next, turnstile } = parse(
+      z.object({
+        email: z.email("Enter a valid email address."),
+        next: z.string().max(200).nullish(),
+        turnstile: z.string().max(2048).nullish(),
+      }),
       request.body,
     );
+    if (config.TURNSTILE_SECRET_KEY) await checkTurnstile(config.TURNSTILE_SECRET_KEY, turnstile ?? null);
     const isLocalPath = next && /^\/(?![/\\])/.test(next);
     await auth.sendLink(email.trim().toLowerCase(), isLocalPath ? next : null);
     return reply.status(204).send();
@@ -209,7 +246,13 @@ export async function buildApp({ config, mailer = createMailer(config), today }:
   app.get("/api/gear", async (request): Promise<GearListDto> => {
     const user = auth.user(request);
     const { snapshot, fetchedAt, stale } = await inventory.view();
-    return { items: snapshot.items(requests.approvalIdsOf(user)), fetchedAt, stale };
+    const mine = requests.approvalIdsOf(user);
+    return { items: snapshot.items(mine), broken: snapshot.broken(mine), fetchedAt, stale };
+  });
+
+  app.get("/api/gear/retired", (request) => {
+    auth.user(request);
+    return inventory.retired();
   });
 
   app.get("/api/requests", (request) => requests.listFor(auth.user(request)));
@@ -243,6 +286,11 @@ export async function buildApp({ config, mailer = createMailer(config), today }:
   app.get("/api/admin/requests", (request) => {
     auth.admin(request);
     return requests.listAll();
+  });
+
+  app.get("/api/admin/calendar", (request) => {
+    auth.admin(request);
+    return requests.calendar();
   });
 
   app.get("/api/admin/requests/:id/review", (request) => {

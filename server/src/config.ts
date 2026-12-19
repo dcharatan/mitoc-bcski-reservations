@@ -26,6 +26,9 @@ const schema = z.object({
   SMTP_URL: z.string().optional(),
   /** Set to 1 behind a reverse proxy, so that rate limits apply to visitors rather than to the proxy. */
   TRUST_PROXY: z.stringbool().default(false),
+  /** Cloudflare Turnstile, which keeps bots from using the sign-in page to send email. Off without these. */
+  TURNSTILE_SITE_KEY: z.string().optional(),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
   MAIL_FROM: z.string().default("MITOC Ski Reservations <noreply@localhost>"),
 });
 
@@ -39,6 +42,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const config = result.data;
   if (config.NODE_ENV === "production" && !config.SMTP_URL) {
     throw new Error("Invalid configuration: SMTP_URL is required in production.");
+  }
+  if (!config.TURNSTILE_SITE_KEY !== !config.TURNSTILE_SECRET_KEY) {
+    throw new Error("Invalid configuration: set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither.");
   }
   return { ...config, secureCookies: config.APP_URL.startsWith("https://") };
 }

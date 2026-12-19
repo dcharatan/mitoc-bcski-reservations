@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { AssignedList, History, RequestFacts } from "../components/request.tsx";
-import { ConfirmDialog, ErrorNotice, Loading, Notice, StatusBadge } from "../components/ui.tsx";
+import { ConfirmDialog, ErrorNotice, Fact, Loading, Notice, StatusBadge } from "../components/ui.tsx";
 import { api, queryClient, useGear, useRequests } from "../lib/api.ts";
 
 export function ReservationsPage() {
@@ -57,14 +57,11 @@ function RequestCard({ request, gear, over }: { request: RequestDto; gear: GearI
   return (
     <article className="card">
       <div className="card-head">
-        <h2>{formatRange(details.trip)}</h2>
+        <h2>
+          Request #{id}: {formatRange(details.trip)}
+        </h2>
         <StatusBadge status={status} />
       </div>
-      <p>
-        {/* Once approved, the gear is listed below, and may have been swapped for another kind. */}
-        {assigned ? "For" : `${describeItems(details)} for`} {details.renterName ?? "you"}{" "}
-        <span className="muted">· Request #{id}</span>
-      </p>
       {adminMessage && status !== "cancelled" && <blockquote>{adminMessage}</blockquote>}
       {status === "approved" && assigned && (
         <>
@@ -81,7 +78,20 @@ function RequestCard({ request, gear, over }: { request: RequestDto; gear: GearI
       {depositWarning && <Notice kind="warning">{depositWarning}</Notice>}
       <details>
         <summary>Details</summary>
-        <RequestFacts details={details} />
+        <RequestFacts details={details}>
+          {details.renterName && (
+            <Fact label="For" wide>
+              {details.renterName}
+            </Fact>
+          )}
+          {/* Once approved, the gear is listed above, and may have been swapped for another kind. */}
+          {!assigned && (
+            <Fact label="Renting" wide>
+              {describeItems(details)}
+            </Fact>
+          )}
+        </RequestFacts>
+        <h3>History</h3>
         <History request={request} />
       </details>
       {!over && (isOpen || status === "approved") && (

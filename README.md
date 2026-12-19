@@ -42,6 +42,9 @@ DATABASE_PATH=data/local.db
 | `server/` | Fastify API, SQLite database, email, and clients for the two MITOC sites                    |
 | `web/`    | React front end                                                                             |
 
+The sign-in page shows a random photo from `web/src/assets/login`. To add one, save it there as a 960 × 640 WebP, without
+its metadata: phone photos usually include where they were taken.
+
 ## Deployment
 
 Copy `.env.example` to `.env` and fill it in. Then either:
@@ -61,6 +64,14 @@ the gear database are serialized within the process so that nothing is double-bo
 
 Then sign in as an admin (admins can always sign in) and connect both sites under Admin › Connections.
 
+### Spam protection
+
+Anybody can ask the sign-in page to send an email, so it's rate limited and can be protected with
+[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/). Create a widget in "Managed" mode, add this site's
+hostname to it, and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Visitors only see it if Cloudflare wants them to
+confirm something. To try it locally, use Cloudflare's
+[test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/).
+
 ### Site tokens
 
 Neither site offers personal API keys, so the server borrows an admin's browser session: the `sessionid` cookie. Tokens
@@ -74,17 +85,24 @@ server checks both tokens every 30 minutes and emails the admins when one stops 
 
 - A weekend request holds gear from Thursday (pickup) to Tuesday (return), because the gear database only allows
   checkouts on days an approval covers. See `WEEKEND_HOLD` in `shared/src/dates.ts`.
+- Winter School weekends are labelled in the request form. Update `WINTER_SCHOOL` in the same file every year.
 - Each member can rent [one set of gear at a time](https://mitoc.mit.edu/rentals), for themselves or for somebody else.
   Approving also checks for approvals made directly in the gear database.
 - People are identified by their MITOC Trips ID, and by their gear database ID from their first approval on. If an email
   address moves to another account, reservations stay with the person who made them.
-- People sign in with the main address on their MITOC Trips account; trips can't be searched by other addresses. The
-  addresses in `ADMIN_EMAILS` should be main addresses too.
+- People sign in with the primary email on their MITOC Trips account; trips can't be searched by other addresses. The
+  addresses in `ADMIN_EMAILS` should be primary emails too.
 - Skins are matched to skis by "For AS-XX-XX." in the skins' specification, and approved along with them. Admin ›
   Connections lists skis that don't have any.
 - Once gear is approved, renters whose frequent flyer checks don't outlast the rental are told, on the site and in the
   approval email, to bring checks for the deposit. The requester's checks are the ones that count, even when the gear is
   for somebody else.
+- Admin shows how much of the gear is reserved each day of the season (`SEASON_START` and `SEASON_END`). Approvals that
+  weren't made here count too, and are marked "Manual".
+- The gear database lists approvals 50 at a time, sorted by start date alone. Past the first page, some that start on the
+  same day can be repeated while others are left out. The server fills in its own by looking up the renters. If others
+  are still missing, it won't approve or swap gear, since it can't tell what's free. Sorting by ID as well in the gear
+  database would fix this for good.
 - The gear database can't edit approvals, so changing gear creates a new approval and then deletes the old one. If the
   deletion fails, it's retried every 30 minutes.
 - Each approval's note ends in a reference like `[R12-1a2b3c4d]`, which is how the server recognizes its own approvals.
