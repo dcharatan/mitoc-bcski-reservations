@@ -3,4 +3,6 @@
 **/dist
 data
 .env*
+.dev.vars*
+.wrangler
 token.txt

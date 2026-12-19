@@ -5,11 +5,9 @@
   "type": "module",
   "dependencies": {
     "@bcski/shared": "^0.0.0",
-    "@fastify/cookie": "^11.1.6",
-    "@fastify/rate-limit": "^11.3.0",
-    "@fastify/static": "^11.0.0",
+    "@hono/node-server": "^2.1.13",
     "better-sqlite3": "^13.2.0",
-    "fastify": "^5.12.10",
+    "hono": "^5.0.3",
     "nodemailer": "^10.6.8",
     "zod": "^4.6.7"
   }

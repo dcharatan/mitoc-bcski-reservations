@@ -119,6 +119,18 @@ describe("signing in", () => {
     expect(response.status).toBe(503);
   });
 
+  it("only accepts JSON, which forms on other sites can't send", async () => {
+    const body = JSON.stringify({ email: "robin@example.com" });
+    const asText = await new Client(h.app).call("POST", "/api/auth/link", body, { "Content-Type": "text/plain" });
+    expect(asText).toMatchObject({ status: 400, body: { error: "bad_request" } });
+    expect((await new Client(h.app).call("POST", "/api/auth/link", "{")).status).toBe(400);
+  });
+
+  it("rejects huge requests", async () => {
+    const response = await robin.call("POST", "/api/requests", { input: "x".repeat(200_000) });
+    expect(response).toMatchObject({ status: 413, body: { error: "too_large" } });
+  });
+
   it("rejects requests from other sites", async () => {
     const response = await robin.call("POST", "/api/auth/logout", undefined, { origin: "https://evil.example" });
     expect(response.status).toBe(403);
@@ -325,6 +337,12 @@ describe("gear", () => {
     const item = (body as GearListDto).items.find((i) => i.id === "AS-20-03")!;
     expect(item.reservations).toEqual([{ start: "2027-01-07", end: "2027-01-12", mine: false }]);
     expect(JSON.stringify(body)).not.toContain("Olive");
+  });
+
+  it("remembers the last known list through a restart", async () => {
+    const before = (await robin.call("GET", "/api/gear")).body as GearListDto;
+    h.upstream.down = true;
+    expect((await robin.on(h.start()).call("GET", "/api/gear")).body).toEqual(before);
   });
 
   it("keeps showing the last known list when the gear DB goes down", async () => {
@@ -816,13 +834,10 @@ describe("notifications", () => {
   it("supports one-click unsubscribe from mail clients", async () => {
     const { id } = (await submit(robin)).body;
     await approve(id);
-    const response = await h.app.inject({
-      method: "POST",
-      url: h.outbox.at(-1)!.unsubscribeUrl.replace(APP_URL, ""),
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      payload: "List-Unsubscribe=One-Click",
-    });
-    expect(response.statusCode).toBe(204);
+    const url = h.outbox.at(-1)!.unsubscribeUrl.replace(APP_URL, "");
+    const form = { "Content-Type": "application/x-www-form-urlencoded" };
+    const response = await new Client(h.app).call("POST", url, "List-Unsubscribe=One-Click", form);
+    expect(response.status).toBe(204);
     expect((await robin.call("GET", "/api/me")).body.settings.notifyRequests).toBe(false);
   });
 

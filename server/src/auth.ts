@@ -1,4 +1,5 @@
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Config } from "./config.ts";
 import type { Connections } from "./connections.ts";
 import { randomToken, sha256 } from "./crypto.ts";
@@ -85,7 +86,7 @@ export class Auth {
    * Links keep working until they expire. Some mail systems (MIT's included) open links to scan them, which would use
    * up a link that only worked once.
    */
-  signIn(token: string, reply: FastifyReply): void {
+  signIn(token: string, c: Context): void {
     const userId = this.#db
       .prepare<[string, string], number>(
         "SELECT user_id FROM login_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
@@ -99,17 +100,17 @@ export class Auth {
     this.#db
       .prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
       .run(sha256(session), userId, fromNow(SESSION_DAYS * DAY_MS));
-    void reply.setCookie(COOKIE, session, {
+    setCookie(c, COOKIE, session, {
       path: "/",
       httpOnly: true,
-      sameSite: "lax",
+      sameSite: "Lax",
       secure: this.#config.secureCookies,
       maxAge: SESSION_DAYS * 86_400,
     });
   }
 
-  signOut(request: FastifyRequest, reply: FastifyReply): void {
-    const token = request.cookies[COOKIE];
+  signOut(c: Context): void {
+    const token = getCookie(c, COOKIE);
     if (token) {
       // Their sign-in links too, which may still be in this browser's history.
       this.#db
@@ -120,11 +121,11 @@ export class Auth {
         .run(new Date().toISOString(), sha256(token));
       this.#db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
     }
-    void reply.clearCookie(COOKIE, { path: "/" });
+    deleteCookie(c, COOKIE, { path: "/" });
   }
 
-  user(request: FastifyRequest): User {
-    const token = request.cookies[COOKIE];
+  user(c: Context): User {
+    const token = getCookie(c, COOKIE);
     const userId =
       token &&
       (this.#db
@@ -136,8 +137,8 @@ export class Auth {
     return user;
   }
 
-  admin(request: FastifyRequest): User {
-    const user = this.user(request);
+  admin(c: Context): User {
+    const user = this.user(c);
     if (!user.isAdmin) throw new AppError(403, "forbidden", "Only admins can do that.");
     return user;
   }

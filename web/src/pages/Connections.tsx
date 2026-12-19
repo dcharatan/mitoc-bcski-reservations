@@ -103,9 +103,11 @@ function Connection({ connection }: { connection: ConnectionDto }) {
         </ol>
       </details>
       <ErrorNotice error={save.error} />
-      <button className="primary" disabled={!token.trim() || save.isPending}>
-        {save.isPending ? "Checking…" : "Check and save"}
-      </button>
+      <div className="actions">
+        <button className="primary" disabled={!token.trim() || save.isPending}>
+          {save.isPending ? "Checking…" : "Check and save"}
+        </button>
+      </div>
     </form>
   );
 }

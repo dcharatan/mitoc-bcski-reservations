@@ -36,16 +36,49 @@ ADMIN_EMAILS=you@mit.edu
 DATABASE_PATH=data/local.db
 ```
 
-| Directory | Contents                                                                                    |
-| --------- | ------------------------------------------------------------------------------------------- |
-| `shared/` | Validation, unit parsing and date rules, used by both the browser and the server; API types |
-| `server/` | Fastify API, SQLite database, email, and clients for the two MITOC sites                    |
-| `web/`    | React front end                                                                             |
+| Directory | Contents                                                                                                                                           |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shared/` | Validation, unit parsing and date rules, used by both the browser and the server; API types                                                        |
+| `server/` | API (Hono), SQLite database, email, and clients for the two MITOC sites. `src/worker` and `src/node` have what differs between Cloudflare and Node |
+| `web/`    | React front end                                                                                                                                    |
 
 The sign-in page shows a random photo from `web/src/assets/login`. To add one, save it there as a 960 × 640 WebP, without
 its metadata: phone photos usually include where they were taken.
 
 ## Deployment
+
+### On Cloudflare
+
+`wrangler.jsonc` has all the settings except the secrets. It runs at [mitocski.com](https://mitocski.com), which has to be
+in the same Cloudflare account. You need:
+
+- The Workers Paid plan (5 USD a month). On the free plan, Cloudflare only delivers email to addresses that you have
+  verified yourself.
+- The domain set up for sending under Compute › Email Service › Email Sending.
+- A Turnstile widget with the site's hostname on it. See below.
+
+Once:
+
+```sh
+npx wrangler login
+openssl rand -base64 48 | npx wrangler secret put APP_SECRET
+npx wrangler secret put TURNSTILE_SECRET_KEY
+```
+
+Then, the first time and for every update:
+
+```sh
+npm run deploy
+```
+
+Afterwards sign in as an admin (admins can always sign in) and connect both sites under Admin › Connections.
+
+The back end is a single [Durable Object](https://developers.cloudflare.com/durable-objects/), which includes the SQLite
+database. Cloudflare can restore it to any moment in the last 30 days. Logs are in the dashboard under the Worker's
+Observability tab, or `npx wrangler tail`. `npm run dev:worker` is like `npm run dev`, but runs the server in
+Cloudflare's runtime instead of Node.
+
+### On an ordinary server
 
 Copy `.env.example` to `.env` and fill it in. Then either:
 
@@ -62,13 +95,11 @@ docker build -t bcski . && docker run --env-file .env -e DATABASE_PATH=/data/app
 Put it behind a reverse proxy that provides HTTPS. Run only one instance: the database is a SQLite file, and changes to
 the gear database are serialized within the process so that nothing is double-booked. Back up the database file.
 
-Then sign in as an admin (admins can always sign in) and connect both sites under Admin › Connections.
-
 ### Spam protection
 
 Anybody can ask the sign-in page to send an email, so it's rate limited and can be protected with
 [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/). Create a widget in "Managed" mode, add this site's
-hostname to it, and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Visitors only see it if Cloudflare wants them to
+hostname to it, and set `TURNSTILE_SITE_KEY` (in `wrangler.jsonc` or `.env`) and `TURNSTILE_SECRET_KEY`. Visitors only see it if Cloudflare wants them to
 confirm something. To try it locally, use Cloudflare's
 [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/).
 

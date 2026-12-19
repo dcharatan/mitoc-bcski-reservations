@@ -469,8 +469,8 @@ h1 .badge {
 }
 
 /*
- * The same space below the details as beside them, open or closed, with or without buttons underneath. When closed, the
- * last thing is the word "Details", so this also takes off the empty 5px that its line has below the letters.
+ * The same space below the details as beside them, open or closed, whatever comes next. When closed, the last thing is
+ * their title, so this also takes off the empty 5px that its line has below the letters.
  */
 .card > details:not([open]) {
   margin-bottom: calc(-5px - var(--tap));
@@ -480,7 +480,7 @@ h1 .badge {
   margin-bottom: 0;
 }
 
-.card > details + .actions {
+.card > details + * {
   margin-top: 12px;
 }
 

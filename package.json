@@ -13,15 +13,18 @@
   "scripts": {
     "dev": "concurrently -k -n fake,server,web -c magenta,blue,green \"npm:dev:fake\" \"npm:dev:server\" \"npm:dev:web\"",
     "dev:fake": "node server/src/dev/fakeUpstream.ts",
-    "dev:server": "node --watch --env-file=.env.development server/src/index.ts",
+    "dev:server": "node --watch --env-file=.env.development server/src/node/index.ts",
     "dev:web": "npm run dev -w web",
+    "dev:worker": "npm run build && concurrently -k -n fake,worker,web -c magenta,blue,green \"npm:dev:fake\" \"wrangler dev --env-file .env.development --port 3000 --infer-origin-from-routes=false --show-interactive-dev-session=false\" \"npm:dev:web\"",
     "build": "npm run build -w web",
-    "start": "node --env-file-if-exists=.env server/src/index.ts",
-    "typecheck": "tsc -p shared && tsc -p server && tsc -p web",
+    "deploy": "npm run build && wrangler deploy",
+    "start": "node --env-file-if-exists=.env server/src/node/index.ts",
+    "typecheck": "tsc -p shared && tsc -p server && tsc -p server/src/worker && tsc -p web",
     "test": "vitest run",
     "format": "prettier --write ."
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
@@ -32,6 +35,7 @@
     "prettier": "^3.10.3",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
   }
 }

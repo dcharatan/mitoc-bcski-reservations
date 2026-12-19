@@ -1,11 +1,19 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import Database from "better-sqlite3";
+/** The part of better-sqlite3 that we use. `worker/sqlite.ts` does the same on top of Cloudflare's SQLite. */
+export interface Db {
+  prepare<Params extends unknown[] = unknown[], Row = unknown>(sql: string): Statement<Params, Row>;
+  transaction<T>(work: () => T): () => T;
+}
 
-export type Db = Database.Database;
+export interface Statement<Params extends unknown[], Row> {
+  get(...params: Params): Row | undefined;
+  all(...params: Params): Row[];
+  run(...params: Params): { changes: number; lastInsertRowid: number | bigint };
+  /** Return just the first column of each row. */
+  pluck(): Statement<Params, Row>;
+}
 
 /** Applied in order, once each. Only ever append to this list. */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -92,17 +100,20 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL
   );
   `,
-];
+  `
+  -- The latest lists from the gear DB, as JSON. On Cloudflare, whatever is only in memory is gone after a quiet spell.
+  -- If their format changes, add a migration that empties this.
+  CREATE TABLE cache (
+    name TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+  );
 
-export function openDb(path: string): Db {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-  const version = db.pragma("user_version", { simple: true }) as number;
-  db.transaction(() => {
-    for (const sql of MIGRATIONS.slice(version)) db.exec(sql);
-    db.pragma(`user_version = ${MIGRATIONS.length}`);
-  })();
-  return db;
-}
+  -- Recent uses of rate-limited addresses.
+  CREATE TABLE attempts (
+    key TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX attempts_by_key ON attempts(key, at);
+  `,
+];

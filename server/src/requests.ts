@@ -76,7 +76,9 @@ const toPerson = (p: GeardbPerson): GeardbPersonDto => ({
 /** Wait for a refresh that we can do without if the other site is slow or down. */
 async function tryTo(what: string, work: Promise<unknown>): Promise<void> {
   const logged = work.catch((error: unknown) => console.warn(`Couldn't ${what}:`, String(error)));
-  await Promise.race([logged, new Promise((resolve) => setTimeout(resolve, PATIENCE_MS).unref())]);
+  let timer;
+  await Promise.race([logged, new Promise((resolve) => (timer = setTimeout(resolve, PATIENCE_MS)))]);
+  clearTimeout(timer);
 }
 
 const profileOf = (input: RequestInput): ProfileInput => ({

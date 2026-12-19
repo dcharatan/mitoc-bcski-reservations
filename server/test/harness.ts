@@ -1,10 +1,10 @@
 import type { AddressInfo } from "node:net";
 import { emptyProfile, emptyTrip, type RequestInput } from "@bcski/shared";
-import type { FastifyInstance, InjectOptions } from "fastify";
-import { buildApp } from "../src/app.ts";
+import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { FAKE_GEARDB_TOKEN, FAKE_TRIPS_TOKEN, FakeUpstream } from "../src/dev/fakeUpstream.ts";
 import type { Email } from "../src/mail/mailer.ts";
+import { openDb } from "../src/node/sqlite.ts";
 
 export const TODAY = "2026-12-19";
 export const APP_URL = "http://skis.test";
@@ -27,25 +27,38 @@ export const skiRequest = (change: Partial<RequestInput> = {}): RequestInput => 
 });
 
 export class Client {
-  readonly #app: FastifyInstance;
+  readonly #app: App;
   #cookie = "";
 
-  constructor(app: FastifyInstance) {
+  constructor(app: App) {
     this.#app = app;
   }
 
-  async call(method: InjectOptions["method"], url: string, payload?: object, headers: Record<string, string> = {}) {
-    const response = await this.#app.inject({
-      method: method!,
-      url,
-      ...(payload && { payload }),
-      headers: { ...(this.#cookie && { cookie: this.#cookie }), ...headers },
-    });
-    const set = response.cookies.find((c) => c.name === "session");
-    if (set) this.#cookie = `session=${set.value}`;
-    const isJson = response.headers["content-type"]?.toString().includes("json");
+  /** The same browser, talking to another copy of the app. */
+  on(app: App): Client {
+    const client = new Client(app);
+    client.#cookie = this.#cookie;
+    return client;
+  }
+
+  async call(method: string, url: string, payload?: object | string, headers: Record<string, string> = {}) {
+    const response = await this.#app.fetch(
+      new Request(APP_URL + url, {
+        method,
+        ...(payload && { body: typeof payload === "string" ? payload : JSON.stringify(payload) }),
+        headers: {
+          ...(payload && { "Content-Type": "application/json" }),
+          ...(this.#cookie && { Cookie: this.#cookie }),
+          ...headers,
+        },
+      }),
+    );
+    const set = /^session=([^;]*)/.exec(response.headers.getSetCookie().join("\n"));
+    if (set) this.#cookie = set[0];
+    const isJson = response.headers.get("Content-Type")?.includes("json");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test convenience
-    return { status: response.statusCode, body: (isJson ? response.json() : null) as any, headers: response.headers };
+    const body = (isJson ? await response.json() : null) as any;
+    return { status: response.status, body, headers: Object.fromEntries(response.headers) };
   }
 }
 
@@ -54,20 +67,25 @@ export async function startApp(env: Record<string, string> = {}) {
   await new Promise<void>((resolve) => upstream.server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(upstream.server.address() as AddressInfo).port}`;
   const outbox: Email[] = [];
-  const app = await buildApp({
-    config: loadConfig({
-      NODE_ENV: "test",
-      APP_URL,
-      APP_SECRET: "x".repeat(32),
-      DATABASE_PATH: ":memory:",
-      ADMIN_EMAILS: `${ADMIN}, second@example.com`,
-      TRIPS_URL: url,
-      GEARDB_URL: url,
-      ...env,
-    }),
-    mailer: { send: (email) => outbox.push(email) },
-    today: () => TODAY,
-  });
+  const db = openDb(":memory:");
+  /** Start the app, or start it again with the same database. */
+  const start = () =>
+    createApp({
+      db,
+      clientIp: () => "192.0.2.1",
+      config: loadConfig({
+        NODE_ENV: "test",
+        APP_URL,
+        APP_SECRET: "x".repeat(32),
+        ADMIN_EMAILS: `${ADMIN}, second@example.com`,
+        TRIPS_URL: url,
+        GEARDB_URL: url,
+        ...env,
+      }),
+      mailer: { send: (email) => outbox.push(email) },
+      today: () => TODAY,
+    });
+  const app = start();
 
   const signIn = async (email: string) => {
     const client = new Client(app);
@@ -88,9 +106,9 @@ export async function startApp(env: Record<string, string> = {}) {
     await admin.call("PUT", "/api/admin/connections/trips", { token: FAKE_TRIPS_TOKEN });
     await admin.call("PUT", "/api/admin/connections/geardb", { token: FAKE_GEARDB_TOKEN });
   };
-  const close = async () => {
-    await app.close();
+  const close = () => {
+    db.close();
     upstream.server.close();
   };
-  return { app, upstream, outbox, signIn, admin, connect, close };
+  return { app, start, upstream, outbox, signIn, admin, connect, close };
 }

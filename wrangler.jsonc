@@ -1,0 +1,48 @@
+// How this runs on Cloudflare. `npm run deploy` publishes it; see "Deployment" in the README.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mitoc-skis",
+  "main": "server/src/worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Cloudflare creates the DNS record and the certificate. To move the site, change APP_URL too.
+  "routes": [{ "pattern": "mitocski.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "vars": {
+    "NODE_ENV": "production",
+    // Public address of this site, used in emails.
+    "APP_URL": "https://mitocski.com",
+    // Comma-separated.
+    "ADMIN_EMAILS": "charatan@mit.edu",
+    "MAIL_FROM": "MITOC Ski Reservations <noreply@mitocski.com>",
+    "TRIPS_URL": "https://mitoc-trips.mit.edu",
+    "GEARDB_URL": "https://mitoc-gear.mit.edu",
+    // Not a secret: every visitor's browser gets it.
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAG3X7x9bRP5iS0iF",
+  },
+  // Set these with `npx wrangler secret put NAME`.
+  "secrets": { "required": ["APP_SECRET", "TURNSTILE_SECRET_KEY"] },
+
+  "assets": {
+    "directory": "web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The Worker adds security headers to pages. Scripts, styles and photos don't need any.
+    "run_worker_first": ["/*", "!/assets/*"],
+  },
+
+  // The API and its database. Removing this deletes all reservations.
+  "durable_objects": { "bindings": [{ "name": "BACK_END", "class_name": "BackEnd" }] },
+  "exports": { "BackEnd": { "type": "durable-object", "storage": "sqlite" } },
+
+  "send_email": [{ "name": "EMAIL" }],
+  // Upkeep: see maintain() in server/src/app.ts.
+  "triggers": { "crons": ["*/30 * * * *"] },
+
+  "observability": { "enabled": true },
+  "upload_source_maps": true,
+  "send_metrics": false,
+}

@@ -10,6 +10,7 @@ import {
   MAX_RANGE_DAYS,
   seasonOf,
 } from "@bcski/shared";
+import type { Db } from "./db.ts";
 import { UpstreamError } from "./errors.ts";
 import {
   conditionOf,
@@ -28,24 +29,35 @@ const APPROVALS_TTL_MS = 60_000;
 /** For what rarely changes: past approvals and retired gear. */
 const HISTORY_TTL_MS = 30 * 60_000;
 
-/** Caches one upstream list, and keeps serving the last good copy if the site goes down. */
+/** Caches one upstream list in the database, and keeps serving the last good copy if the site goes down. */
 class Cached<T> {
-  #value: { data: T; at: number } | null = null;
+  #value: { data: T; at: number } | null;
   #pending: Promise<T> | null = null;
+  readonly #db: Db;
+  readonly #name: string;
   readonly #load: () => Promise<T>;
   readonly #ttl: number;
   readonly #onError: (error: unknown) => void;
 
-  constructor(load: () => Promise<T>, ttl: number, onError: (error: unknown) => void) {
+  constructor(db: Db, name: string, load: () => Promise<T>, ttl: number, onError: (error: unknown) => void) {
+    this.#db = db;
+    this.#name = name;
     this.#load = load;
     this.#ttl = ttl;
     this.#onError = onError;
+    const saved = db
+      .prepare<[string], { data: string; fetched_at: number }>("SELECT data, fetched_at FROM cache WHERE name = ?")
+      .get(name);
+    this.#value = saved ? { data: JSON.parse(saved.data) as T, at: saved.fetched_at } : null;
   }
 
   fresh(): Promise<T> {
     this.#pending ??= this.#load()
       .then((data) => {
         this.#value = { data, at: Date.now() };
+        this.#db
+          .prepare("INSERT OR REPLACE INTO cache (name, data, fetched_at) VALUES (?, ?, ?)")
+          .run(this.#name, JSON.stringify(data), this.#value.at);
         return data;
       })
       .finally(() => (this.#pending = null));
@@ -66,6 +78,7 @@ class Cached<T> {
 
   clear(): void {
     this.#value = null;
+    this.#db.prepare("DELETE FROM cache WHERE name = ?").run(this.#name);
   }
 }
 
@@ -220,6 +233,7 @@ export class Snapshot {
 }
 
 export interface InventoryOptions {
+  db: Db;
   known: () => KnownApproval[];
   today: () => string;
   onError: (error: unknown) => void;
@@ -232,13 +246,13 @@ export class Inventory {
   readonly #pastApprovals: Cached<GeardbApproval[]>;
   readonly #today: () => string;
 
-  constructor(client: GeardbClient, { known, today, onError }: InventoryOptions) {
+  constructor(client: GeardbClient, { db, known, today, onError }: InventoryOptions) {
     // Long enough before the season to catch everything that runs into it.
     const since = () => addDays(seasonOf(today()).start, -MAX_RANGE_DAYS);
-    this.#gear = new Cached(() => loadGear(client, { retired: false }), GEAR_TTL_MS, onError);
-    this.#retired = new Cached(() => loadGear(client, { retired: true }), HISTORY_TTL_MS, onError);
-    this.#approvals = new Cached(() => client.approvals(known()), APPROVALS_TTL_MS, onError);
-    this.#pastApprovals = new Cached(() => client.approvalsSince(since()), HISTORY_TTL_MS, onError);
+    this.#gear = new Cached(db, "gear", () => loadGear(client, { retired: false }), GEAR_TTL_MS, onError);
+    this.#retired = new Cached(db, "retired", () => loadGear(client, { retired: true }), HISTORY_TTL_MS, onError);
+    this.#approvals = new Cached(db, "approvals", () => client.approvals(known()), APPROVALS_TTL_MS, onError);
+    this.#pastApprovals = new Cached(db, "past", () => client.approvalsSince(since()), HISTORY_TTL_MS, onError);
     this.#today = today;
   }
 

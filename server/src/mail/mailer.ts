@@ -1,6 +1,3 @@
-import nodemailer from "nodemailer";
-import type { Config } from "../config.ts";
-
 export interface Email {
   to: string;
   subject: string;
@@ -14,33 +11,28 @@ export interface Mailer {
   send(email: Email): void;
 }
 
-const RETRY_DELAYS_MS = [5_000, 60_000, 300_000];
+export const unsubscribeHeaders = ({ unsubscribeUrl }: Email) => ({
+  "List-Unsubscribe": `<${unsubscribeUrl}>`,
+  "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+});
 
-/** Sends in the background: a slow mail server shouldn't hold up, or fail, the request that caused the email. */
-export function createMailer(config: Pick<Config, "SMTP_URL" | "MAIL_FROM">): Mailer {
-  if (!config.SMTP_URL) {
-    return {
-      send: ({ to, subject, text }) => console.log(`\n--- Email to ${to}: ${subject}\n${text}\n---\n`),
-    };
-  }
-  const transport = nodemailer.createTransport(config.SMTP_URL);
+/** For development. */
+export const consoleMailer: Mailer = {
+  send: ({ to, subject, text }) => console.log(`\n--- Email to ${to}: ${subject}\n${text}\n---\n`),
+};
+
+/**
+ * Sends in the background: a slow mail server shouldn't hold up, or fail, the request that caused the email.
+ * After each failure it waits for the next of `retryDelaysMs`, then tries again.
+ */
+export function backgroundMailer(send: (email: Email) => Promise<unknown>, retryDelaysMs: readonly number[]): Mailer {
   const attempt = async (email: Email, tries = 0): Promise<void> => {
     try {
-      await transport.sendMail({
-        from: config.MAIL_FROM,
-        to: email.to,
-        subject: email.subject,
-        html: email.html,
-        text: email.text,
-        headers: {
-          "List-Unsubscribe": `<${email.unsubscribeUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
-      });
+      await send(email);
     } catch (error) {
-      const delay = RETRY_DELAYS_MS[tries];
       console.error(`Email "${email.subject}" failed (attempt ${tries + 1}):`, error);
-      if (delay !== undefined) setTimeout(() => void attempt(email, tries + 1), delay).unref();
+      const delay = retryDelaysMs[tries];
+      if (delay !== undefined) setTimeout(() => void attempt(email, tries + 1), delay);
     }
   };
   return { send: (email) => void attempt(email) };

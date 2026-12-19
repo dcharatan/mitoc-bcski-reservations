@@ -17,4 +17,4 @@ VOLUME /data
 USER node
 EXPOSE 3000
 # Node runs the TypeScript sources directly; only the front end needs a build.
-CMD ["node", "server/src/index.ts"]
+CMD ["node", "server/src/node/index.ts"]
