@@ -44,7 +44,7 @@ export function LoginPage() {
         <Photo src={photo} />
         <p>
           If <strong>{email.trim()}</strong> is the primary email on a mitoc-trips account, a sign-in link is on its
-          way.
+          way. <strong>Note that it usually takes a minute or two for this link to arrive.</strong>
         </p>
         <p className="muted">
           Nothing after a few minutes? Check your spam folder, and check which email is the primary one on your{" "}
