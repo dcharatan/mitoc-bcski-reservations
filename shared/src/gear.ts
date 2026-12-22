@@ -1,6 +1,9 @@
 import { overlaps, type DateRange } from "./dates.ts";
 
+/** What people can request. */
 export type GearKind = "ski" | "splitboard" | "boot";
+/** What the gear list shows. Skins go out with the skis they're cut for. */
+export type ItemKind = GearKind | "skins";
 
 export interface Reservation extends DateRange {
   /** Held by the person looking at it. Nobody else's name is ever exposed. */
@@ -9,7 +12,7 @@ export interface Reservation extends DateRange {
 
 export interface GearItem {
   id: string;
-  kind: GearKind;
+  kind: ItemKind;
   /** Only usable gear can be reserved. */
   condition: "usable" | "broken" | "retired";
   typeName: string;
@@ -36,10 +39,11 @@ export function availability(item: GearItem, period: DateRange, today: string): 
   return "available";
 }
 
-export const KIND_LABEL: Record<GearKind, string> = {
+export const KIND_LABEL: Record<ItemKind, string> = {
   ski: "Skis",
   splitboard: "Splitboard",
   boot: "Ski boots",
+  skins: "Skins",
 };
 
 /** Frame bindings are much heavier than tech bindings. The gear DB says which in the type's name. */

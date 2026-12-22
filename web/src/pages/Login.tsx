@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ErrorNotice, Field, Loading, Notice } from "../components/ui.tsx";
+import { ErrorNotice, Loading, Notice } from "../components/ui.tsx";
 import { Turnstile } from "../components/turnstile.tsx";
 import { api, queryClient, useAuthConfig } from "../lib/api.ts";
 
@@ -85,24 +85,21 @@ export function LoginPage() {
         To sign in, please enter the primary email associated with your mitoc-trips account. We will email a sign-in
         link to this email.
       </p>
-      <Field name="email" label="Email address">
-        {(props) => (
-          <div className="input-with-button">
-            <input
-              {...props}
-              type="email"
-              autoComplete="email"
-              required
-              autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <button className="primary" disabled={send.isPending || waiting}>
-              {waiting && !checkError && !config.error ? "One moment…" : "Sign In"}
-            </button>
-          </div>
-        )}
-      </Field>
+      <div className="field input-with-button">
+        <input
+          type="email"
+          aria-label="Email address"
+          placeholder="Email address"
+          autoComplete="email"
+          required
+          autoFocus
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <button className="primary" disabled={send.isPending || waiting}>
+          {waiting && !checkError && !config.error ? "One moment…" : "Sign In"}
+        </button>
+      </div>
       {siteKey && (
         <Turnstile
           key={attempt}

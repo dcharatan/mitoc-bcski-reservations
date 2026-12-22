@@ -1,17 +1,17 @@
-import { availability, KIND_LABEL, today, type GearItem, type GearKind } from "@bcski/shared";
+import { availability, KIND_LABEL, today, type GearItem, type ItemKind } from "@bcski/shared";
 import { useState } from "react";
 import { GearLine, GearState, matchesSearch } from "../components/gear.tsx";
 import { Check, ErrorNotice, Loading, Notice } from "../components/ui.tsx";
 import { useGear, useRetiredGear } from "../lib/api.ts";
 
-const KINDS = ["ski", "splitboard", "boot"] as const;
+const KINDS = ["ski", "splitboard", "boot", "skins"] as const;
 const sizeOf = (item: GearItem) => (item.kind === "boot" ? item.mondo : item.lengthCm);
 
 export function GearPage() {
   const gear = useGear();
   const now = today();
   const [search, setSearch] = useState("");
-  const [kind, setKind] = useState<GearKind | "all">("all");
+  const [kind, setKind] = useState<ItemKind | "all">("all");
   const [min, setMin] = useState<number | null>(null);
   const [max, setMax] = useState<number | null>(null);
   const [date, setDate] = useState(now);
@@ -81,7 +81,7 @@ export function GearPage() {
             <select
               value={kind}
               onChange={(e) => {
-                setKind(e.target.value as GearKind | "all");
+                setKind(e.target.value as ItemKind | "all");
                 setMin(null);
                 setMax(null);
               }}

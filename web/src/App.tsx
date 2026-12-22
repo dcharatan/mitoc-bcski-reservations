@@ -45,9 +45,11 @@ function SignedIn() {
 }
 
 const SignedOut = () => (
-  <main className="narrow">
-    <Outlet />
-  </main>
+  <div className="signed-out">
+    <main className="narrow">
+      <Outlet />
+    </main>
+  </div>
 );
 
 const AdminOnly = () => {

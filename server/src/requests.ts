@@ -237,7 +237,7 @@ export class Requests {
     // Already replaced by another approval, so these would count twice.
     const replaced = new Set(this.#db.prepare("SELECT approval_id FROM stale_approvals").pluck().all());
     const totals = { ski: 0, splitboard: 0, boot: 0 };
-    for (const item of snapshot.items()) totals[item.kind]++;
+    for (const item of snapshot.items()) if (item.kind !== "skins") totals[item.kind]++;
     return {
       ...season,
       totals,

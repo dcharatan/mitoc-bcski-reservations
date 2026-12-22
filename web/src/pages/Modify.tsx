@@ -55,7 +55,7 @@ function ModifyForm({ request, inventory }: { request: RequestDto; inventory: Ge
             assigned.ski,
             ski,
             setSki,
-            inventory.filter((g) => g.kind !== "boot"),
+            inventory.filter((g) => g.kind === "ski" || g.kind === "splitboard"),
           )}
         </>
       )}

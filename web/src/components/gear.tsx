@@ -48,7 +48,7 @@ export function GearLine({ item, note, photoOnly, children }: GearLineProps) {
         {hasFrameBindings(item) && (
           <>
             {/* A space rather than a margin, so the pill lines up with the text when it wraps. */}{" "}
-            <span className="badge warning">Frame Binding (Heavy!)</span>
+            <span className="badge">Frame Binding (Heavy)</span>
           </>
         )}
       </span>

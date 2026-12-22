@@ -339,13 +339,20 @@ describe("connections", () => {
 });
 
 describe("gear", () => {
-  it("lists usable skis, splitboards and boots only", async () => {
+  it("lists usable skis, splitboards, boots and skins only", async () => {
     const { items } = (await robin.call("GET", "/api/gear")).body as GearListDto;
     const ids = items.map((i) => i.id);
-    expect(items).toHaveLength(11 + 17);
+    const count = (kind: string) => items.filter((i) => i.kind === kind).length;
+    expect([count("ski"), count("splitboard"), count("boot"), count("skins")]).toEqual([8, 3, 17, 14]);
+    expect(items).toHaveLength(8 + 3 + 17 + 14);
     expect(ids).not.toContain("AS-20-09"); // broken
     expect(ids).not.toContain("AS-20-10"); // retired
-    expect(ids.some((id) => id.startsWith("SK-"))).toBe(false);
+    expect(ids).not.toContain("SK-05-01"); // a sea kayak
+    expect(items.find((i) => i.id === "SK-23-31")).toMatchObject({
+      kind: "skins",
+      model: "For AS-20-02.",
+      lengthCm: 155,
+    });
     expect(items.find((i) => i.id === "AS-20-12")).toMatchObject({ kind: "splitboard", lengthCm: 154 });
     expect(items.find((i) => i.id === "AB-21-09")).toMatchObject({ kind: "boot", mondo: 26.5 });
   });
@@ -487,6 +494,15 @@ describe("making requests", () => {
     expect(emails.map((e) => e.to)).toEqual([ADMIN, "second@example.com"]);
     expect(emails[0]!.text).toContain("1 request is waiting for a decision");
     expect(emails[0]!.text).toContain("Mt. Cardigan");
+  });
+
+  it("doesn't take skins in place of skis or boots", async () => {
+    const { status, body } = await submit(robin, { skiPref: "ranked", skiRanking: ["SK-23-31"] });
+    expect(status).toBe(422);
+    expect(body.fields.skiRanking).toMatch(/SK-23-31/);
+    expect((await submit(robin, { bootPref: "ranked", bootRanking: ["SK-23-31"] })).body.fields).toHaveProperty(
+      "bootRanking",
+    );
   });
 
   it("applies the same rules as the form", async () => {

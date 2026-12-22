@@ -6,6 +6,7 @@ import {
   type DateRange,
   type GearItem,
   type GearKind,
+  type ItemKind,
   type GearReportDto,
   MAX_RANGE_DAYS,
   seasonOf,
@@ -89,15 +90,15 @@ export interface SkinsMatch {
   problem: SkinsProblem | null;
 }
 
-const KIND_ORDER: Record<GearKind, number> = { ski: 0, splitboard: 1, boot: 2 };
+const KIND_ORDER: Record<ItemKind, number> = { ski: 0, splitboard: 1, boot: 2, skins: 3 };
 
-/** The skis, splitboards and boots among some gear, by type and size. */
+/** The skis, splitboards, boots and skins among some gear, by type and size. */
 function toGearItems(gear: readonly GeardbItem[], reservations: ReadonlyMap<string, GearItem["reservations"]>) {
   return gear
     .flatMap((g): GearItem[] => {
       const kind = classify(g.type);
       const condition = conditionOf(g);
-      if (kind === null || kind === "skins" || condition === null) return [];
+      if (kind === null || condition === null) return [];
       const { id, model, size } = summarize(g);
       const specification = g.specification ?? "";
       return [
