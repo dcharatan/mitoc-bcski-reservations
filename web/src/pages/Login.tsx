@@ -98,7 +98,7 @@ export function LoginPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
             <button className="primary" disabled={send.isPending || waiting}>
-              {waiting && !checkError && !config.error ? "One moment…" : "Email me a link"}
+              {waiting && !checkError && !config.error ? "One moment…" : "Sign In"}
             </button>
           </div>
         )}

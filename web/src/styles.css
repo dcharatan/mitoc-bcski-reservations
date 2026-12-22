@@ -300,10 +300,10 @@ textarea {
   border-radius: 6px 0 0 6px;
 }
 
-/* Wide enough for either label, so the field doesn't shift. */
+/* Wide enough for "One moment…" too, so the field doesn't shift. */
 .input-with-button > button {
   flex: none;
-  min-width: 9.5em;
+  min-width: 8.6em;
   margin-left: -1px;
   border-radius: 0 6px 6px 0;
 }
