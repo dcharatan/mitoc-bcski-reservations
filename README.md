@@ -43,8 +43,7 @@ DATABASE_PATH=data/local.db
 | `web/`    | React front end                                                                                                                                    |
 
 The sign-in page shows a random photo from `web/src/assets/login`. To add one, save it there as a 960 × 640 WebP, without
-its metadata: phone photos usually include where they were taken. To give it a caption, add a text file with the same
-name beside it, like `14.txt` for `14.webp`.
+its metadata: phone photos usually include where they were taken.
 
 ## Deployment
 

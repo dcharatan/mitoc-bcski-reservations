@@ -95,10 +95,12 @@ main {
 }
 
 main.narrow {
+  --card-padding: 24px;
   width: 100%;
   max-width: 460px;
   margin: 0;
-  padding: 6px 24px 24px;
+  /* The same room on every side, counting the heading's margin and the last item's. */
+  padding: calc(var(--card-padding) - 14px) var(--card-padding) calc(var(--card-padding) - 12px);
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface);
@@ -106,8 +108,17 @@ main.narrow {
 
 @media (max-width: 480px) {
   main.narrow {
-    padding: 2px 16px 16px;
+    --card-padding: 16px;
   }
+}
+
+/*
+ * Whatever comes last keeps 12px below it. Cloudflare's widget is often last with no height, and then its margin
+ * merges with the one above it rather than adding to it.
+ */
+main.narrow > :last-child,
+main.narrow > form > :last-child {
+  margin-bottom: 12px;
 }
 
 /* Cloudflare's widget, which is usually empty. */
@@ -115,33 +126,14 @@ main.narrow {
   margin-bottom: 12px;
 }
 
-.photo {
-  margin: 0 0 12px;
-}
-
 /* The fill reserves its place while it loads. */
-.photo img {
+.photo {
   display: block;
   width: 100%;
   height: auto;
+  margin-bottom: 12px;
   border-radius: 8px;
   background: var(--raised);
-}
-
-.photo figcaption {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 0.8125rem;
-}
-
-.page-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-top: 24px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 0.875rem;
 }
 
 h1 {
