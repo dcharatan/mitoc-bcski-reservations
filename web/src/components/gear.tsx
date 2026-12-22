@@ -2,6 +2,7 @@ import {
   availability,
   formatRange,
   formatSize,
+  hasFrameBindings,
   type Availability,
   type DateRange,
   type GearItem,
@@ -42,7 +43,15 @@ export function GearLine({ item, note, photoOnly, children }: GearLineProps) {
       <span>
         <strong>{item.id}</strong> <span className="size">{formatSize(item)}</span>
       </span>
-      <span className="model">{item.model}</span>
+      <span className="model">
+        {item.model}
+        {hasFrameBindings(item) && (
+          <>
+            {/* A space rather than a margin, so the pill lines up with the text when it wraps. */}{" "}
+            <span className="badge warning">Frame Binding (Heavy!)</span>
+          </>
+        )}
+      </span>
       {note}
     </span>
   );

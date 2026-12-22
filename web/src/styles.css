@@ -94,14 +94,33 @@ main.narrow {
   margin-bottom: 12px;
 }
 
-/* The fill reserves its place while it loads. */
 .photo {
+  margin: 0 0 12px;
+}
+
+/* The fill reserves its place while it loads. */
+.photo img {
   display: block;
   width: 100%;
   height: auto;
-  margin-bottom: 12px;
   border-radius: 8px;
   background: var(--raised);
+}
+
+.photo figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
 }
 
 h1 {
@@ -259,6 +278,34 @@ select {
 
 textarea {
   resize: vertical;
+}
+
+/* A field and its button, joined into one bar. */
+.input-with-button {
+  display: flex;
+}
+
+.input-with-button > * {
+  position: relative;
+}
+
+.input-with-button > :focus-visible {
+  z-index: 1;
+  outline-offset: 0;
+}
+
+.input-with-button > input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 6px 0 0 6px;
+}
+
+/* Wide enough for either label, so the field doesn't shift. */
+.input-with-button > button {
+  flex: none;
+  min-width: 9.5em;
+  margin-left: -1px;
+  border-radius: 0 6px 6px 0;
 }
 
 [aria-invalid="true"] {
@@ -451,6 +498,21 @@ h1 .badge {
 .badge.info_required {
   background: var(--warn-bg);
   color: var(--warn);
+}
+
+.badge.warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* Beside a model name, and no taller than its line. */
+.model .badge {
+  display: inline-block;
+  padding: 0 7px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
 .badge.denied {

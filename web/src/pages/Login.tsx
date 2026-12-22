@@ -5,12 +5,27 @@ import { ErrorNotice, Field, Loading, Notice } from "../components/ui.tsx";
 import { Turnstile } from "../components/turnstile.tsx";
 import { api, queryClient, useAuthConfig } from "../lib/api.ts";
 
-// Any picture added to this folder joins in. They're all 960 × 640.
-const PHOTOS = Object.values(
-  import.meta.glob<string>("../assets/login/*.webp", { eager: true, query: "?url", import: "default" }),
+// Any picture added to this folder joins in. They're all 960 × 640. A text file with the same name is its caption.
+const PICTURES = import.meta.glob<string>("../assets/login/*.webp", { eager: true, query: "?url", import: "default" });
+const CAPTIONS = import.meta.glob<string>("../assets/login/*.txt", { eager: true, query: "?raw", import: "default" });
+const PHOTOS = Object.entries(PICTURES).map(([path, src]) => ({
+  src,
+  caption: CAPTIONS[path.replace(/\.webp$/, ".txt")]?.trim() || null,
+}));
+
+const Photo = ({ photo }: { photo: (typeof PHOTOS)[number] }) => (
+  <figure className="photo">
+    <img src={photo.src} width={960} height={640} alt="" />
+    {photo.caption && <figcaption>{photo.caption}</figcaption>}
+  </figure>
 );
 
-const Photo = ({ src }: { src: string }) => <img className="photo" src={src} width={960} height={640} alt="" />;
+const Links = () => (
+  <footer className="page-links">
+    <a href="https://mitoc.mit.edu/activities/skiing">MITOC Skiing</a>
+    <a href="https://mitoc-gear.mit.edu/">Gear Database</a>
+  </footer>
+);
 
 const useNext = () => {
   const next = useSearchParams()[0].get("next");
@@ -41,7 +56,7 @@ export function LoginPage() {
     return (
       <>
         <h1>Check your email</h1>
-        <Photo src={photo} />
+        <Photo photo={photo} />
         <p>
           If <strong>{email.trim()}</strong> is the primary email on a mitoc-trips account, a sign-in link is on its
           way. <strong>Note that it usually takes a minute or two for this link to arrive.</strong>
@@ -53,6 +68,7 @@ export function LoginPage() {
         <button type="button" onClick={() => send.reset()}>
           Use a different address
         </button>
+        <Links />
       </>
     );
   }
@@ -64,22 +80,27 @@ export function LoginPage() {
       }}
     >
       <h1>Sign in</h1>
-      <Photo src={photo} />
+      <Photo photo={photo} />
       <p>
         To sign in, please enter the primary email associated with your mitoc-trips account. We will email a sign-in
         link to this email.
       </p>
       <Field name="email" label="Email address">
         {(props) => (
-          <input
-            {...props}
-            type="email"
-            autoComplete="email"
-            required
-            autoFocus
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
+          <div className="input-with-button">
+            <input
+              {...props}
+              type="email"
+              autoComplete="email"
+              required
+              autoFocus
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <button className="primary" disabled={send.isPending || waiting}>
+              {waiting && !checkError && !config.error ? "One moment…" : "Email me a link"}
+            </button>
+          </div>
         )}
       </Field>
       {siteKey && (
@@ -113,9 +134,7 @@ export function LoginPage() {
         </Notice>
       )}
       <ErrorNotice error={send.error ?? config.error} />
-      <button className="primary" disabled={send.isPending || waiting}>
-        {waiting && !checkError && !config.error ? "One moment…" : "Email me a link"}
-      </button>
+      <Links />
     </form>
   );
 }

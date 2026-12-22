@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { byLengthFit, fittingBoards, fittingBoots, fittingLengths, type GearItem } from "../src/index.ts";
+import {
+  byLengthFit,
+  fittingBoards,
+  fittingBoots,
+  fittingLengths,
+  hasFrameBindings,
+  type GearItem,
+} from "../src/index.ts";
 
 const item = (id: string, kind: GearItem["kind"], size: { lengthCm?: number; mondo?: number }) => ({
   id,
@@ -9,6 +16,14 @@ const item = (id: string, kind: GearItem["kind"], size: { lengthCm?: number; mon
 });
 const skis = [148, 155, 157, 162, 165, 169, 173, 176].map((lengthCm) => item(`S${lengthCm}`, "ski", { lengthCm }));
 const ids = (items: { id: string }[]) => items.map((i) => i.id);
+
+describe("frame bindings", () => {
+  it("are recognized from the gear DB's type name", () => {
+    expect(hasFrameBindings({ kind: "ski", typeName: "Alpine Touring Skis (Frame Bindings)" })).toBe(true);
+    expect(hasFrameBindings({ kind: "ski", typeName: "Alpine Touring Skis (Tech Bindings)" })).toBe(false);
+    expect(hasFrameBindings({ kind: "splitboard", typeName: "Splitboard" })).toBe(false);
+  });
+});
 
 describe("fitting gear to the renter", () => {
   it.each([

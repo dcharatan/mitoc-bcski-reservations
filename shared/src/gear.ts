@@ -42,6 +42,10 @@ export const KIND_LABEL: Record<GearKind, string> = {
   boot: "Ski boots",
 };
 
+/** Frame bindings are much heavier than tech bindings. The gear DB says which in the type's name. */
+export const hasFrameBindings = (item: Pick<GearItem, "kind" | "typeName">): boolean =>
+  item.kind === "ski" && /frame/i.test(item.typeName);
+
 /** Boots within half a size are worth considering. */
 export const BOOT_TOLERANCE = 0.5;
 
