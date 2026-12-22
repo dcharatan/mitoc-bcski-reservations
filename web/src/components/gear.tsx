@@ -164,6 +164,9 @@ export const GearState = ({ item, period, today }: { item: GearItem; period: Dat
     <span className="availability unusable">{CONDITION_LABEL[item.condition]}</span>
   );
 
+/** The items that fit the renter, best first, or what to fill in to find out. */
+export type Recommendation = { heading: string; ids: string[] } | { missing: string };
+
 interface RankerProps {
   kind: GearKind;
   inventory: GearItem[];
@@ -171,14 +174,20 @@ interface RankerProps {
   onChange: (ranking: string[]) => void;
   hold: DateRange | null;
   today: string;
+  recommended: Recommendation;
 }
 
 /** Pick specific items and put them in order of preference. */
-export function GearRanker({ kind, inventory, ranking, onChange, hold, today }: RankerProps) {
+export function GearRanker({ kind, inventory, ranking, onChange, hold, today, recommended }: RankerProps) {
   const [search, setSearch] = useState("");
   const options = inventory.filter((g) => g.kind === kind);
   const byId = new Map(options.map((g) => [g.id, g]));
   const rest = options.filter((g) => !ranking.includes(g.id) && matchesSearch(g, search));
+  const recommendedIds = "ids" in recommended ? recommended.ids : [];
+  const top = recommendedIds.flatMap((id) => rest.filter((g) => g.id === id));
+  const others = rest.filter((g) => !recommendedIds.includes(g.id));
+  // While searching, only show the recommendations that match.
+  const showRecommended = !search || top.length > 0;
 
   const move = (from: number, to: number) => {
     const next = [...ranking];
@@ -189,6 +198,15 @@ export function GearRanker({ kind, inventory, ranking, onChange, hold, today }: 
     const state = hold ? availability(item, hold, today) : "available";
     return state === "available" ? null : <AvailabilityNote state={state} suffix=" on your dates" />;
   };
+  const choice = (item: GearItem) => (
+    <li key={item.id}>
+      <GearLine item={item} note={warning(item)}>
+        <button type="button" aria-label={`Add ${item.id}`} onClick={() => onChange([...ranking, item.id])}>
+          Add
+        </button>
+      </GearLine>
+    </li>
+  );
 
   return (
     <div className="ranker">
@@ -252,18 +270,27 @@ export function GearRanker({ kind, inventory, ranking, onChange, hold, today }: 
         onChange={(e) => setSearch(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
       />
-      <ul className="choices">
-        {rest.map((item) => (
-          <li key={item.id}>
-            <GearLine item={item} note={warning(item)}>
-              <button type="button" aria-label={`Add ${item.id}`} onClick={() => onChange([...ranking, item.id])}>
-                Add
-              </button>
-            </GearLine>
-          </li>
-        ))}
-        {rest.length === 0 && <li className="muted">Nothing else matches.</li>}
-      </ul>
+      <div className="choices">
+        {showRecommended && (
+          <>
+            <h3>{"ids" in recommended ? recommended.heading : "Recommended"}</h3>
+            {"missing" in recommended ? (
+              <p className="muted">{recommended.missing}</p>
+            ) : top.length > 0 ? (
+              <ul>{top.map(choice)}</ul>
+            ) : (
+              <p className="muted">
+                {recommendedIds.length > 0 ? "You've added all of them." : "Nothing is in that range."}
+              </p>
+            )}
+            <h3>Everything else</h3>
+          </>
+        )}
+        <ul>
+          {others.map(choice)}
+          {others.length === 0 && <li className="muted">{search ? "Nothing else matches." : "Nothing else."}</li>}
+        </ul>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,9 @@ import {
   emptyProfile,
   emptyTrip,
   findConflict,
+  fittingBoards,
+  fittingBoots,
+  fittingLengths,
   formatDate,
   formatHeight,
   formatWeekend,
@@ -35,7 +38,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useUser } from "../App.tsx";
-import { GearRanker } from "../components/gear.tsx";
+import { GearRanker, type Recommendation } from "../components/gear.tsx";
 import { Check, Choice, ErrorNotice, Field, Help, Loading, Notice } from "../components/ui.tsx";
 import { api, ApiFailure, queryClient, useGear, useRequests } from "../lib/api.ts";
 
@@ -149,11 +152,24 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
   const wantsBoots = isSki && trip.wantsBoots;
   const wantsSkis = isBoard || (isSki && trip.wantsSkis);
   const boardWord = isBoard ? "Splitboard" : "Ski";
+  const boardsWord = isBoard ? "splitboards" : "skis";
   const forOther = who === "other";
 
   const height = checkHeight(profile.height);
   const weight = checkWeight(profile.weight);
   const boot = checkBootSize(profile.bootSize);
+  const their = forOther ? "their" : "your";
+  const fit = height.value ? fittingLengths(height.value, input.equipment ?? "ski") : null;
+  const fitText = fit && `Recommended for ${their} height: ${fit.min}–${fit.max} cm`;
+  const recommendedBoards: Recommendation =
+    height.value && fitText
+      ? { heading: fitText, ids: fittingBoards(inventory, height.value, input.equipment ?? "ski").map((g) => g.id) }
+      : { missing: `Enter ${their} height above to see which ${boardsWord} fit.` };
+  const recommendedBoots = ((): Recommendation => {
+    if (!boot.value) return { missing: `Enter ${their} ski boot size above to see which boots fit.` };
+    const ids = fittingBoots(inventory, boot.value).map((g) => g.id);
+    return { heading: `Recommended for ${their} boot size: Mondo ${boot.value}`, ids };
+  })();
   const lengths = [
     ...new Set(inventory.flatMap((g) => (g.kind === input.equipment && g.lengthCm !== null ? [g.lengthCm] : []))),
   ].sort((a, b) => a - b);
@@ -375,7 +391,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
             <>
               Gender{" "}
               <Help label="Why do we ask for gender?">
-                This is used to match you to men's or women's ski equipment.
+                This is used to match {forOther ? "them" : "you"} to men's or women's ski equipment.
               </Help>
             </>
           }
@@ -411,7 +427,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
       <Field
         name="experience"
         label={`${boardWord} experience`}
-        prompt="Please discuss your relevant experience with backcountry skiing/riding and using the gear."
+        prompt={`Please discuss ${their} relevant experience with backcountry skiing/riding and using the gear.`}
         error={error("experience")}
       >
         {(props) => (
@@ -432,7 +448,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
             name="bootPref"
             label="Ski boot preference"
             options={[
-              { value: "any", label: "Anything in my size" },
+              { value: "any", label: `Anything in ${forOther ? "their" : "my"} size` },
               { value: "ranked", label: "Specific boots, in order of preference" },
             ]}
             value={profile.bootPref}
@@ -448,6 +464,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
                 onChange={(bootRanking) => setProfile({ bootRanking })}
                 hold={hold}
                 today={today}
+                recommended={recommendedBoots}
               />
               {error("bootRanking") && <p className="note error">{error("bootRanking")}</p>}
             </div>
@@ -461,7 +478,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
             name="skiPref"
             label={`${boardWord} preference`}
             options={[
-              { value: "any", label: "Anything in my size" },
+              { value: "any", label: `Anything in ${forOther ? "their" : "my"} size` },
               { value: "length", label: "A range of lengths" },
               {
                 value: "ranked",
@@ -493,7 +510,8 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
                 ))}
               </div>
               <p className={error("lengthMin") ? "note error" : "note"}>
-                {error("lengthMin") ?? (isSki && "MITOC recommends skis between shoulder and chin height.")}
+                {error("lengthMin") ??
+                  (fitText ? `${fitText}.` : `Enter ${their} height above to see which lengths fit.`)}
               </p>
             </div>
           )}
@@ -506,6 +524,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
                 onChange={(skiRanking) => setProfile({ skiRanking })}
                 hold={hold}
                 today={today}
+                recommended={recommendedBoards}
               />
               {error("skiRanking") && <p className="note error">{error("skiRanking")}</p>}
             </div>

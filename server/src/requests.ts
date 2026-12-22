@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import {
   ACTIVE_STATUSES,
   availability,
-  BOOT_TOLERANCE,
+  byLengthFit,
   depositWarning,
   describeItems,
   findConflict,
+  fittingBoots,
   overlaps,
   seasonOf,
   validateRequest,
@@ -713,18 +714,8 @@ export class Requests {
   }
 }
 
-const byCloseness = (value: (item: GearItem) => number | null, target: number) => (a: GearItem, b: GearItem) =>
-  Math.abs((value(a) ?? Infinity) - target) - Math.abs((value(b) ?? Infinity) - target);
-
 const inRankedOrder = (ranking: string[], free: GearItem[]) =>
   ranking.filter((id) => free.some((item) => item.id === id));
-
-/**
- * The length to suggest, as a share of the renter's height. Skis usually reach somewhere between the chin (87%) and the
- * top of the head; boards are shorter. MITOC's website says shoulder to chin for skis, but that leaves tall people on
- * skis that are far too short.
- */
-const LENGTH_RATIO = { ski: 0.93, splitboard: 0.85 } as const;
 
 function suggestSkis(free: GearItem[], { skiPref, heightCm, equipment }: RequestDetails): string[] {
   if (skiPref?.mode === "ranked") return inRankedOrder(skiPref.ranking, free);
@@ -732,13 +723,10 @@ function suggestSkis(free: GearItem[], { skiPref, heightCm, equipment }: Request
     skiPref?.mode === "length"
       ? free.filter((i) => i.lengthCm !== null && i.lengthCm >= skiPref.min && i.lengthCm <= skiPref.max)
       : free.filter((i) => i.lengthCm !== null);
-  return inRange.sort(byCloseness((i) => i.lengthCm, heightCm * LENGTH_RATIO[equipment])).map((i) => i.id);
+  return byLengthFit(inRange, heightCm, equipment).map((i) => i.id);
 }
 
 function suggestBoots(free: GearItem[], { bootPref, bootSize }: RequestDetails): string[] {
   if (bootPref?.mode === "ranked") return inRankedOrder(bootPref.ranking, free);
-  return free
-    .filter((i) => i.kind === "boot" && i.mondo !== null && Math.abs(i.mondo - bootSize!) <= BOOT_TOLERANCE)
-    .sort(byCloseness((i) => i.mondo, bootSize!))
-    .map((i) => i.id);
+  return fittingBoots(free, bootSize!).map((i) => i.id);
 }

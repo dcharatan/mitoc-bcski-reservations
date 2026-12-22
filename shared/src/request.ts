@@ -307,12 +307,12 @@ export function describeBootSize({ bootSize, shoeSize }: Pick<RequestDetails, "b
 
 export function describeSkiPref(pref: RequestDetails["skiPref"]): string | null {
   if (!pref) return null;
-  if (pref.mode === "any") return "Anything in my size";
+  if (pref.mode === "any") return "Anything that fits";
   if (pref.mode === "length") return `${pref.min}–${pref.max} cm`;
   return pref.ranking.map((id, i) => `${i + 1}. ${id}`).join(", ");
 }
 
 export function describeBootPref(pref: RequestDetails["bootPref"]): string | null {
   if (!pref) return null;
-  return pref.mode === "any" ? "Anything in my size" : pref.ranking.map((id, i) => `${i + 1}. ${id}`).join(", ");
+  return pref.mode === "any" ? "Anything that fits" : pref.ranking.map((id, i) => `${i + 1}. ${id}`).join(", ");
 }

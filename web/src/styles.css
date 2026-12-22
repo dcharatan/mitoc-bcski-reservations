@@ -836,13 +836,13 @@ button.day:hover:not(:disabled),
   display: none;
 }
 
-.choices > li,
+.choices li,
 .ranker ol > li {
   padding: 5px 10px;
 }
 
 .gear-list > li + li,
-.choices > li + li,
+.choices li + li,
 .ranker ol > li + li {
   border-top: 1px solid var(--line);
 }
@@ -972,6 +972,34 @@ button.day:hover:not(:disabled),
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
+}
+
+.choices ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Stays in view while the list scrolls. */
+.choices h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 3px 10px;
+  border-block: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.choices h3:first-child {
+  border-top: 0;
+}
+
+.choices > p {
+  margin: 0;
+  padding: 8px 10px;
 }
 
 .ranker .note {

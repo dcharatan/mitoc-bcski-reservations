@@ -45,6 +45,50 @@ export const KIND_LABEL: Record<GearKind, string> = {
 /** Boots within half a size are worth considering. */
 export const BOOT_TOLERANCE = 0.5;
 
+/**
+ * The length to aim for, as a share of the renter's height. Skis usually reach somewhere between the chin (87%) and the
+ * top of the head; boards are shorter. MITOC's website says shoulder to chin for skis, but that leaves tall people on
+ * skis that are far too short. The request form shows the resulting range instead.
+ */
+const LENGTH_RATIO = { ski: 0.93, splitboard: 0.85 } as const;
+/** How far from that length still fits, as a share of height: about 7 cm for most people. */
+const LENGTH_SPREAD = 0.04;
+
+export type BoardKind = keyof typeof LENGTH_RATIO;
+
+/** The length to aim for, and the range of lengths that fit, for somebody this tall. */
+export function fittingLengths(heightCm: number, kind: BoardKind): { target: number; min: number; max: number } {
+  const target = heightCm * LENGTH_RATIO[kind];
+  const spread = heightCm * LENGTH_SPREAD;
+  return { target, min: Math.round(target - spread), max: Math.round(target + spread) };
+}
+
+const byCloseness =
+  <T>(value: (item: T) => number | null, target: number) =>
+  (a: T, b: T) =>
+    Math.abs((value(a) ?? Infinity) - target) - Math.abs((value(b) ?? Infinity) - target);
+
+type Sized = Pick<GearItem, "id" | "kind" | "lengthCm" | "mondo">;
+
+/** Skis or boards whose length is known, closest to the length to aim for first. */
+export function byLengthFit<T extends Sized>(items: readonly T[], heightCm: number, kind: BoardKind): T[] {
+  const { target } = fittingLengths(heightCm, kind);
+  return items.filter((i) => i.kind === kind && i.lengthCm !== null).sort(byCloseness((i) => i.lengthCm, target));
+}
+
+/** Skis or boards that fit somebody this tall, best first. */
+export function fittingBoards<T extends Sized>(items: readonly T[], heightCm: number, kind: BoardKind): T[] {
+  const { min, max } = fittingLengths(heightCm, kind);
+  return byLengthFit(items, heightCm, kind).filter((i) => i.lengthCm! >= min && i.lengthCm! <= max);
+}
+
+/** Boots within half a size, closest first. */
+export function fittingBoots<T extends Sized>(items: readonly T[], mondo: number): T[] {
+  return items
+    .filter((i) => i.kind === "boot" && i.mondo !== null && Math.abs(i.mondo - mondo) <= BOOT_TOLERANCE)
+    .sort(byCloseness((i) => i.mondo, mondo));
+}
+
 export function formatSize(item: Pick<GearItem, "kind" | "size" | "lengthCm" | "mondo">): string {
   if (item.kind === "boot") return item.mondo !== null ? `Mondo ${item.mondo}` : item.size || "Size unknown";
   return item.lengthCm !== null ? `${item.lengthCm} cm` : item.size || "Length unknown";
