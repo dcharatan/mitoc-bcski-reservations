@@ -1,5 +1,6 @@
 import type {
   AdminRequestDto,
+  Affirmations,
   ApiError,
   ApproveInput,
   AuthConfigDto,
@@ -63,10 +64,10 @@ export const api = {
   unsubscribe: (token: string, on: boolean) =>
     call<{ email: string; scope: "requests" | "admin" }>("POST", "/unsubscribe", { token, on }),
 
-  createRequest: (input: RequestInput, saveProfile: boolean) =>
-    call<RequestDto>("POST", "/requests", { input, saveProfile }),
-  updateRequest: (id: number, input: RequestInput, saveProfile: boolean, reply: string) =>
-    call<RequestDto>("PUT", `/requests/${id}`, { input, saveProfile, reply }),
+  createRequest: (input: RequestInput, saveProfile: boolean, affirmations: Affirmations) =>
+    call<RequestDto>("POST", "/requests", { input, saveProfile, affirmations }),
+  updateRequest: (id: number, input: RequestInput, saveProfile: boolean, reply: string, affirmations: Affirmations) =>
+    call<RequestDto>("PUT", `/requests/${id}`, { input, saveProfile, reply, affirmations }),
   cancelRequest: (id: number) => call<void>("POST", `/requests/${id}/cancel`),
   modifyRequest: (id: number, gear: { ski: string | null; boots: string | null }) =>
     call<void>("POST", `/requests/${id}/modify`, gear),

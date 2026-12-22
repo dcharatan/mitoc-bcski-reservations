@@ -1,10 +1,14 @@
 import {
+  checkAffirmations,
+  holdFor,
   TEXT_MAX,
   today as currentDay,
+  type Affirmations,
   type ApiError,
   type AuthConfigDto,
   type GearListDto,
   type MeDto,
+  type RequestInput,
 } from "@bcski/shared";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -53,7 +57,20 @@ const requestInput = z.object({
   lengthMax: z.number().nullable(),
   skiRanking: z.array(gearId).max(100),
 });
+const affirmations = z.object({
+  uphillOnly: z.boolean(),
+  reportDamage: z.boolean(),
+  noAvalancheTerrain: z.boolean(),
+  returnBy: z.string().max(20).nullable(),
+  ownRisk: z.boolean(),
+});
 const message = z.string().trim().max(TEXT_MAX);
+
+/** The form checks these too, but a request mustn't get through without them. */
+function requireAffirmations(given: Affirmations, input: RequestInput): void {
+  const problem = checkAffirmations(given, holdFor(input));
+  if (problem) throw new AppError(422, "invalid", "Some answers need attention.", { affirmations: problem });
+}
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const serviceParam = z.object({ service: z.enum(["trips", "geardb"]) });
 
@@ -256,13 +273,18 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
 
   app.post("/api/requests", async (c) => {
     const user = auth.user(c);
-    const { input, saveProfile } = parse(z.object({ input: requestInput, saveProfile: z.boolean() }), await bodyOf(c));
-    return c.json(await requests.create(user, input, saveProfile), 201);
+    const body = parse(z.object({ input: requestInput, saveProfile: z.boolean(), affirmations }), await bodyOf(c));
+    requireAffirmations(body.affirmations, body.input);
+    return c.json(await requests.create(user, body.input, body.saveProfile), 201);
   });
 
   app.put("/api/requests/:id", async (c) => {
     const user = auth.user(c);
-    const body = parse(z.object({ input: requestInput, saveProfile: z.boolean(), reply: message }), await bodyOf(c));
+    const body = parse(
+      z.object({ input: requestInput, saveProfile: z.boolean(), reply: message, affirmations }),
+      await bodyOf(c),
+    );
+    requireAffirmations(body.affirmations, body.input);
     return c.json(await requests.update(user, idOf(c), body.input, body.saveProfile, body.reply));
   });
 

@@ -1,4 +1,5 @@
 import {
+  checkAffirmations,
   checkBootSize,
   checkHeight,
   checkWeight,
@@ -9,6 +10,8 @@ import {
   formatHeight,
   formatWeekend,
   formatWeight,
+  noAffirmations,
+  returnByDate,
   GENDER_LABEL,
   holdFor,
   isDuringWinterSchool,
@@ -20,6 +23,7 @@ import {
   validateRequest,
   weekendHold,
   type ActiveRequest,
+  type Affirmations,
   type FieldErrors,
   type GearItem,
   type ProfileInput,
@@ -74,6 +78,8 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
     return editing ? { ...blank, [editing.details.forWhom]: editing.input } : blank;
   });
   const [saveProfile, setSaveProfile] = useState(true);
+  // Never saved or filled in from an earlier request: they agree every time.
+  const [affirmations, setAffirmations] = useState(noAffirmations);
   const [reply, setReply] = useState("");
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [submitted, setSubmitted] = useState(0);
@@ -90,6 +96,10 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
     setServerErrors({});
     setProfiles((p) => ({ ...p, [who]: { ...p[who], ...change } }));
   };
+  const affirm = (change: Partial<Affirmations>) => {
+    setServerErrors({});
+    setAffirmations((a) => ({ ...a, ...change }));
+  };
 
   const active = useMemo(
     () =>
@@ -98,15 +108,24 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
         .map((r): ActiveRequest => ({ id: r.id, hold: r.details.hold })),
     [requests, editing],
   );
+  const hold = holdFor(trip);
   const result = validateRequest(input, { today, inventory, active });
-  const problems: FieldErrors = { ...(result.ok ? {} : result.errors), ...serverErrors };
+  const affirmationsError = checkAffirmations(affirmations, hold);
+  const clientErrors: FieldErrors = {
+    ...(result.ok ? {} : result.errors),
+    ...(affirmationsError && { affirmations: affirmationsError }),
+  };
+  const problemCount = Object.keys(clientErrors).length;
+  const problems: FieldErrors = { ...clientErrors, ...serverErrors };
   const error = (field: keyof FieldErrors) =>
     submitted > 0 || touched.has(field) || serverErrors[field] ? problems[field] : undefined;
   const onBlur = (field: keyof FieldErrors) => () => setTouched((t) => new Set(t).add(field));
 
   const submit = useMutation({
     mutationFn: () =>
-      editing ? api.updateRequest(editing.id, input, saveProfile, reply.trim()) : api.createRequest(input, saveProfile),
+      editing
+        ? api.updateRequest(editing.id, input, saveProfile, reply.trim(), affirmations)
+        : api.createRequest(input, saveProfile, affirmations),
     onSuccess: async () => {
       await queryClient.invalidateQueries();
       void navigate("/");
@@ -125,7 +144,6 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
     field?.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
   }, [submitted]);
 
-  const hold = holdFor(trip);
   const isSki = input.equipment === "ski";
   const isBoard = input.equipment === "splitboard";
   const wantsBoots = isSki && trip.wantsBoots;
@@ -147,7 +165,7 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (result.ok) submit.mutate();
+        if (problemCount === 0) submit.mutate();
         else setSubmitted((n) => n + 1);
       }}
     >
@@ -514,11 +532,42 @@ function RequestForm({ inventory, requests, editing }: FormProps) {
         </Field>
       )}
 
-      {submitted > 0 && !result.ok && (
+      <h2 id="affirmations">Affirmations</h2>
+      <div className="field" data-field="affirmations" role="group" aria-labelledby="affirmations">
+        <div className="options">
+          <Check checked={affirmations.uphillOnly} onChange={(uphillOnly) => affirm({ uphillOnly })}>
+            I will only use this equipment for backcountry skiing or uphill resort laps. I will not use it for
+            lift-powered skiing.
+          </Check>
+          <Check checked={affirmations.reportDamage} onChange={(reportDamage) => affirm({ reportDamage })}>
+            I will report damage to the equipment and return ski skins 100% dry.
+          </Check>
+          <Check
+            checked={affirmations.noAvalancheTerrain}
+            onChange={(noAvalancheTerrain) => affirm({ noAvalancheTerrain })}
+          >
+            I will not use this equipment in avalanche terrain.
+          </Check>
+          <Check
+            checked={affirmations.returnBy === returnByDate(hold)}
+            onChange={(on) => affirm({ returnBy: on ? returnByDate(hold) : null })}
+          >
+            <span>
+              I will return the equipment by <strong>{hold ? formatDate(hold.end) : "the end of the rental"}</strong>.
+            </span>
+          </Check>
+          <Check checked={affirmations.ownRisk} onChange={(ownRisk) => affirm({ ownRisk })}>
+            I understand that while we strive to keep all our gear in safe and working order, we cannot be responsible
+            for personal rentals of our gear. We do not adjust nor fit boots and skis; these are responsibilities left
+            to the user.
+          </Check>
+        </div>
+        {error("affirmations") && <p className="note error">{error("affirmations")}</p>}
+      </div>
+
+      {submitted > 0 && problemCount > 0 && (
         <Notice kind="error">
-          {Object.keys(result.errors).length === 1
-            ? "One answer needs attention."
-            : `${Object.keys(result.errors).length} answers need attention.`}
+          {problemCount === 1 ? "One answer needs attention." : `${problemCount} answers need attention.`}
         </Notice>
       )}
       <ErrorNotice error={submit.error} />

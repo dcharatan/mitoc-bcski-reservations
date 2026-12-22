@@ -90,7 +90,7 @@ export interface RequestDetails {
     { mode: "any" } | { mode: "length"; min: number; max: number } | { mode: "ranked"; ranking: string[] } | null;
 }
 
-export type FieldErrors = Partial<Record<keyof RequestInput | "form", string>>;
+export type FieldErrors = Partial<Record<keyof RequestInput | "affirmations" | "form", string>>;
 
 export interface ActiveRequest {
   id: number;
@@ -140,6 +140,32 @@ export function holdFor(input: Pick<TripInput, "period" | "weekend" | "startDate
   if (input.period === "weekend") return isIsoDate(input.weekend) ? weekendHold(input.weekend) : null;
   if (!isIsoDate(input.startDate) || !isIsoDate(input.endDate) || input.endDate < input.startDate) return null;
   return { start: input.startDate, end: input.endDate };
+}
+
+/**
+ * What the renter agrees to each time they ask for gear. These are never saved, so they agree again every time, and
+ * agreeing to a return date only counts for that date.
+ */
+export interface Affirmations {
+  uphillOnly: boolean;
+  reportDamage: boolean;
+  noAvalancheTerrain: boolean;
+  /** The last day of the rental, as it was when they agreed to return the gear by then. */
+  returnBy: string | null;
+  ownRisk: boolean;
+}
+
+export function noAffirmations(): Affirmations {
+  return { uphillOnly: false, reportDamage: false, noAvalancheTerrain: false, returnBy: null, ownRisk: false };
+}
+
+/** The date that agreeing to return the gear refers to, or "" before the dates are chosen. */
+export const returnByDate = (hold: DateRange | null): string => hold?.end ?? "";
+
+export function checkAffirmations(affirmations: Affirmations, hold: DateRange | null): string | null {
+  const { uphillOnly, reportDamage, noAvalancheTerrain, returnBy, ownRisk } = affirmations;
+  const all = uphillOnly && reportDamage && noAvalancheTerrain && returnBy === returnByDate(hold) && ownRisk;
+  return all ? null : "Check each box to continue.";
 }
 
 /**

@@ -1,4 +1,13 @@
-import type { AdminRequestDto, CalendarDto, GearItem, GearListDto, RequestDto, ReviewDto } from "@bcski/shared";
+import {
+  holdFor,
+  type AdminRequestDto,
+  type Affirmations,
+  type CalendarDto,
+  type GearItem,
+  type GearListDto,
+  type RequestDto,
+  type ReviewDto,
+} from "@bcski/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN, APP_URL, Client, skiRequest, startApp } from "./harness.ts";
 
@@ -13,8 +22,23 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-const submit = (client: Client, change = {}, saveProfile = true) =>
-  client.call("POST", "/api/requests", { input: skiRequest(change), saveProfile });
+/** Everything ticked, for these dates. */
+const agreed = (input: Parameters<typeof holdFor>[0]): Affirmations => ({
+  uphillOnly: true,
+  reportDamage: true,
+  noAvalancheTerrain: true,
+  returnBy: holdFor(input)?.end ?? "",
+  ownRisk: true,
+});
+
+const submit = (client: Client, change = {}, saveProfile = true, affirmations?: Partial<Affirmations>) => {
+  const input = skiRequest(change);
+  return client.call("POST", "/api/requests", {
+    input,
+    saveProfile,
+    affirmations: { ...agreed(input), ...affirmations },
+  });
+};
 
 const approve = (id: number, change = {}) =>
   h.admin.call("POST", `/api/admin/requests/${id}/approve`, {
@@ -471,6 +495,26 @@ describe("making requests", () => {
     expect(Object.keys(body.fields).sort()).toEqual(["bootSize", "height", "weekend"]);
   });
 
+  it.each<[string, Partial<Affirmations>]>([
+    ["any of them is unticked", { noAvalancheTerrain: false }],
+    ["the last one is unticked", { ownRisk: false }],
+    ["they agreed to return the gear on another day", { returnBy: "2027-01-19" }],
+    ["they agreed to return the gear before choosing dates", { returnBy: "" }],
+  ])("needs the affirmations, and turns them down when %s", async (_, change) => {
+    const { status, body } = await submit(robin, {}, true, change);
+    expect(status).toBe(422);
+    expect(body.fields).toEqual({ affirmations: "Check each box to continue." });
+    expect(await mine(robin)).toEqual([]);
+  });
+
+  it("doesn't accept a request without affirmations, or keep them", async () => {
+    const without = await robin.call("POST", "/api/requests", { input: skiRequest(), saveProfile: true });
+    expect(without.status).toBe(400);
+    expect((await submit(robin)).status).toBe(201);
+    expect(JSON.stringify(await mine(robin))).not.toMatch(/ownRisk|returnBy/);
+    expect(JSON.stringify((await robin.call("GET", "/api/me")).body)).not.toMatch(/ownRisk|returnBy/);
+  });
+
   it("allows one request at a time, whoever it's for", async () => {
     const other = { forWhom: "other", renterName: "Sam" };
     expect((await submit(robin)).status).toBe(201);
@@ -646,7 +690,11 @@ describe("deciding", () => {
 
     const input = skiRequest({ destination: "Mt. Moosilauke" });
     const body = { input, saveProfile: false, reply: "With Sam" };
-    expect((await robin.call("PUT", `/api/requests/${id}`, body)).body).toMatchObject({
+    expect((await robin.call("PUT", `/api/requests/${id}`, body)).status).toBe(400);
+    const unticked = { ...body, affirmations: { ...agreed(input), uphillOnly: false } };
+    expect((await robin.call("PUT", `/api/requests/${id}`, unticked)).body.fields).toHaveProperty("affirmations");
+    const ticked = { ...body, affirmations: agreed(input) };
+    expect((await robin.call("PUT", `/api/requests/${id}`, ticked)).body).toMatchObject({
       status: "requested",
       details: { destination: "Mt. Moosilauke" },
     });
