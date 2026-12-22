@@ -65,7 +65,11 @@ export function LoginPage() {
     >
       <h1>Sign in</h1>
       <Photo src={photo} />
-      <Field name="email" label="Email address" hint="Use the primary email on your mitoc-trips account.">
+      <p>
+        To sign in, please enter the primary email associated with your mitoc-trips account. We will email a sign-in
+        link to this email.
+      </p>
+      <Field name="email" label="Email address">
         {(props) => (
           <input
             {...props}
