@@ -16,6 +16,16 @@ export class AppError extends Error {
 
 export const notFound = () => new AppError(404, "not_found", "That doesn't exist, or you can't see it.");
 
+/** The gear DB turned down a change. What it said is only for admins and the logs. */
+export class RejectedError extends AppError {
+  readonly detail: string;
+
+  constructor(detail: string) {
+    super(502, "geardb_rejected", "The gear database didn't accept this change. Please contact the admins.");
+    this.detail = detail;
+  }
+}
+
 const SITE: Record<ServiceName, string> = { trips: "MITOC Trips", geardb: "the gear database" };
 
 /** Talking to the trips site or the gear DB went wrong. */

@@ -116,4 +116,8 @@ export const MIGRATIONS = [
   );
   CREATE INDEX attempts_by_key ON attempts(key, at);
   `,
+  `
+  -- Goes up whenever the renter edits the request, so that admins can't decide on a version they haven't seen.
+  ALTER TABLE requests ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+  `,
 ];

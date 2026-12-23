@@ -40,8 +40,22 @@ const submit = (client: Client, change = {}, saveProfile = true, affirmations?: 
   });
 };
 
+const adminView = async (id: number): Promise<AdminRequestDto> =>
+  (await h.admin.call("GET", "/api/admin/requests")).body.find((r: AdminRequestDto) => r.id === id);
+
+const edit = (client: Client, id: number, change = {}) => {
+  const input = skiRequest(change);
+  return client.call("PUT", `/api/requests/${id}`, {
+    input,
+    saveProfile: false,
+    reply: "",
+    affirmations: agreed(input),
+  });
+};
+
 const approve = (id: number, change = {}) =>
   h.admin.call("POST", `/api/admin/requests/${id}/approve`, {
+    revision: 1,
     ski: "AS-20-02",
     boots: "AB-21-08",
     message: "",
@@ -139,8 +153,26 @@ describe("signing in", () => {
   it("lets admins in without a trips token, but nobody else", async () => {
     await h.admin.call("DELETE", "/api/admin/connections/trips");
     await expect(h.signIn(ADMIN)).resolves.toBeTruthy();
+    const before = h.outbox.length;
     const response = await new Client(h.app).call("POST", "/api/auth/link", { email: "robin@example.com" });
     expect(response.status).toBe(503);
+    expect(h.outbox.length).toBe(before);
+  });
+
+  it("doesn't reveal who the admins are when trips can't be asked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ask = async (email: string) => {
+      const { status, body } = await new Client(h.app).call("POST", "/api/auth/link", { email });
+      return { status, body };
+    };
+    h.upstream.down = true;
+    expect(await ask(ADMIN)).toEqual(await ask("stranger@example.com"));
+    h.upstream.down = false;
+    await h.admin.call("DELETE", "/api/admin/connections/trips");
+    const answer = await ask(ADMIN);
+    expect(answer.status).toBe(503);
+    expect(answer).toEqual(await ask("stranger@example.com"));
+    vi.restoreAllMocks();
   });
 
   it("only accepts JSON, which forms on other sites can't send", async () => {
@@ -177,6 +209,7 @@ describe("Turnstile", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     askCloudflare.mockReturnValue({ success: true, "error-codes": [] });
     protectedApp = await startApp({ TURNSTILE_SITE_KEY: "site-key", TURNSTILE_SECRET_KEY: "secret-key" });
+    await protectedApp.connect();
     askCloudflare.mockClear();
     protectedApp.outbox.length = 0;
   });
@@ -277,7 +310,7 @@ describe("changing addresses", () => {
     });
 
     it("sends news to the old owner's new address", async () => {
-      await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "Sorry" });
+      await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { revision: 1, message: "Sorry" });
       expect(h.outbox.at(-1)).toMatchObject({ to: "robin@new.example" });
     });
   });
@@ -692,15 +725,23 @@ describe("deciding", () => {
 
   it("denies with a message", async () => {
     const { id } = (await submit(robin)).body;
-    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "No avalanche terrain, sorry." });
+    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, {
+      revision: 1,
+      message: "No avalanche terrain, sorry.",
+    });
     expect((await mine(robin))[0]).toMatchObject({ status: "denied", adminMessage: "No avalanche terrain, sorry." });
     expect(h.outbox.at(-1)!.text).toContain("No avalanche terrain, sorry.");
   });
 
   it("asks for more information, and gets an answer", async () => {
     const { id } = (await submit(robin)).body;
-    expect((await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, { message: " " })).status).toBe(400);
-    await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, { message: "Who are you going with?" });
+    expect(
+      (await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, { revision: 1, message: " " })).status,
+    ).toBe(400);
+    await h.admin.call("POST", `/api/admin/requests/${id}/request-info`, {
+      revision: 1,
+      message: "Who are you going with?",
+    });
     expect((await mine(robin))[0]).toMatchObject({ status: "info_required" });
     expect(h.outbox.at(-1)!.text).toContain(`${APP_URL}/requests/${id}/edit`);
 
@@ -721,7 +762,7 @@ describe("deciding", () => {
   it("revokes an approval in the gear DB too", async () => {
     const { id } = (await submit(robin)).body;
     await approve(id);
-    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { message: "" });
+    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { revision: 1, message: "" });
     expect(ours()).toEqual([]);
     expect((await mine(robin))[0]).toMatchObject({ status: "denied", assigned: null });
   });
@@ -868,6 +909,110 @@ describe("modifying an approved reservation", () => {
     await modify("AS-20-04", "AB-21-08");
     await robin.call("POST", `/api/requests/${id}/cancel`);
     expect(h.upstream.approvals).toHaveLength(others);
+  });
+});
+
+describe("edits and decisions", () => {
+  const long = { period: "range", startDate: "2027-02-01", endDate: "2027-04-10" };
+  let id: number;
+  beforeEach(async () => {
+    id = (await submit(robin)).body.id;
+  });
+
+  it("won't decide on a version that the admin hasn't seen", async () => {
+    const { revision } = await adminView(id);
+    expect((await edit(robin, id, long)).status).toBe(200);
+    const stale = { status: 409, body: { error: "changed" } };
+    const decide = (action: string) =>
+      h.admin.call("POST", `/api/admin/requests/${id}/${action}`, { revision, message: "Hello" });
+    expect(await approve(id, { revision })).toMatchObject(stale);
+    expect(await decide("deny")).toMatchObject(stale);
+    expect(await decide("request-info")).toMatchObject(stale);
+    expect(ours()).toEqual([]);
+
+    const seen = await adminView(id);
+    expect(seen.status).toBe("requested");
+    expect((await approve(id, { revision: seen.revision })).status).toBe(204);
+  });
+
+  it("doesn't let an edit slip in while the request is being approved", async () => {
+    // Hold up the approval once it has started talking to the gear DB.
+    const realFetch = globalThis.fetch;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reached = () => {};
+    const started = new Promise<void>((resolve) => (reached = resolve));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (init?.method === "POST") {
+        reached();
+        await released;
+      }
+      return realFetch(url, init);
+    });
+    const approval = approve(id);
+    await started;
+    const change = edit(robin, id, long);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    expect((await approval).status).toBe(204);
+    expect(await change).toMatchObject({ status: 409, body: { error: "not_editable" } });
+    vi.restoreAllMocks();
+
+    expect((await mine(robin))[0]!.details.hold).toEqual({ start: "2027-01-07", end: "2027-01-12" });
+    expect(h.upstream.approvals.at(-1)).toMatchObject({ startDate: "2027-01-07", endDate: "2027-01-12" });
+  });
+
+  it("only shows admins what the gear DB said when it refuses something", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const realFetch = globalThis.fetch;
+    const refuse = (method: string) =>
+      vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url, init) =>
+          init?.method === method ? new Response("internal detail", { status: 400 }) : realFetch(url, init),
+        );
+    refuse("POST");
+    expect((await approve(id)).body.message).toContain("internal detail");
+    vi.mocked(globalThis.fetch).mockRestore();
+    expect((await approve(id)).status).toBe(204);
+    refuse("DELETE");
+    const { status, body } = await robin.call("POST", `/api/requests/${id}/cancel`);
+    expect(status).toBe(502);
+    expect(JSON.stringify(body)).not.toContain("internal detail");
+    vi.restoreAllMocks();
+  });
+});
+
+describe("limits per user", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it("stops somebody from flooding the admins with email, but nobody else", async () => {
+    const { id } = (await submit(robin)).body;
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i++) statuses.push((await edit(robin, id)).status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(19);
+    expect(statuses.at(-1)).toBe(429);
+    expect(h.outbox.filter((e) => /^(New|Updated) request/.test(e.subject) && e.to === ADMIN)).toHaveLength(20);
+
+    // Cancelling and starting over doesn't help.
+    expect((await robin.call("POST", `/api/requests/${id}/cancel`)).status).toBe(204);
+    expect((await submit(robin)).status).toBe(429);
+    expect((await submit(await h.signIn("sam@example.com"))).status).toBe(201);
+
+    // Shorter windows being over, or upkeep, doesn't either. A day does.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 23 * 3_600_000 });
+    await h.app.maintain();
+    expect((await submit(robin)).status).toBe(429);
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    expect((await submit(robin)).status).toBe(201);
+  });
+
+  it("covers swaps and cancellations", async () => {
+    const statuses = [];
+    for (let i = 0; i < 11; i++) statuses.push((await robin.call("POST", "/api/requests/999/cancel")).status);
+    expect(statuses).toEqual([...Array(10).fill(404), 429]);
+    const swap = { ski: "AS-20-04", boots: "AB-21-08" };
+    expect((await robin.call("POST", "/api/requests/999/modify", swap)).status).toBe(429);
   });
 });
 

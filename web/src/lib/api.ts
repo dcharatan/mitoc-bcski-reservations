@@ -73,8 +73,10 @@ export const api = {
     call<void>("POST", `/requests/${id}/modify`, gear),
 
   approve: (id: number, input: ApproveInput) => call<void>("POST", `/admin/requests/${id}/approve`, input),
-  deny: (id: number, message: string) => call<void>("POST", `/admin/requests/${id}/deny`, { message }),
-  requestInfo: (id: number, message: string) => call<void>("POST", `/admin/requests/${id}/request-info`, { message }),
+  deny: (id: number, revision: number, message: string) =>
+    call<void>("POST", `/admin/requests/${id}/deny`, { revision, message }),
+  requestInfo: (id: number, revision: number, message: string) =>
+    call<void>("POST", `/admin/requests/${id}/request-info`, { revision, message }),
   saveToken: (service: ServiceName, token: string) =>
     call<ConnectionDto>("PUT", `/admin/connections/${service}`, { token }),
 };
@@ -104,9 +106,10 @@ export const useAllRequests = () =>
   useQuery({ queryKey: ["admin", "requests"], queryFn: () => call<AdminRequestDto[]>("GET", "/admin/requests") });
 export const useCalendar = () =>
   useQuery({ queryKey: ["admin", "calendar"], queryFn: () => call<CalendarDto>("GET", "/admin/calendar") });
-export const useReview = (id: number) =>
+/** An edited request gets a review of its own, so that nothing from the old one sticks around. */
+export const useReview = (id: number, revision: number) =>
   useQuery({
-    queryKey: ["admin", "review", id],
+    queryKey: ["admin", "review", id, revision],
     queryFn: () => call<ReviewDto>("GET", `/admin/requests/${id}/review`),
   });
 export const useConnections = () =>

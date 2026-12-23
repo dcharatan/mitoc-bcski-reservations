@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError, UpstreamError } from "../errors.ts";
+import { AppError, RejectedError, UpstreamError } from "../errors.ts";
 import { readJson, request } from "./http.ts";
 
 /** Only the fields we rely on; anything else the gear DB sends is ignored. */
@@ -127,7 +127,7 @@ export class GeardbClient {
     if (response.status === 404) throw new AppError(502, "geardb_missing", `The gear database has no ${path}.`);
     if (response.status >= 400 && response.status < 500) {
       const detail = (await response.text()).slice(0, 500);
-      throw new AppError(502, "geardb_rejected", `The gear database refused this (${response.status}): ${detail}`);
+      throw new RejectedError(`The gear database refused this (${response.status}): ${detail}`);
     }
     if (!response.ok) throw new UpstreamError("geardb", `${where}: ${response.status}`);
     return response.status === 204 || method === "DELETE" ? null : readJson("geardb", response);

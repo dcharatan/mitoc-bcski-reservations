@@ -6,6 +6,7 @@ import {
   STATUS_LABEL,
   TEXT_MAX,
   type AdminRequestDto,
+  type ApproveInput,
   type GearItem,
   type GearKind,
   type GeardbPersonDto,
@@ -18,7 +19,7 @@ import { Link, useSearchParams } from "react-router";
 import { SeasonCalendar } from "../components/calendar.tsx";
 import { AssignedList, History, RequestFacts } from "../components/request.tsx";
 import { Check, ErrorNotice, Field, Loading, Notice, StatusBadge } from "../components/ui.tsx";
-import { api, queryClient, useAllRequests, useConnections, useGear, useReview } from "../lib/api.ts";
+import { api, ApiFailure, queryClient, useAllRequests, useConnections, useGear, useReview } from "../lib/api.ts";
 
 const STATUSES: readonly RequestStatus[] = ["requested", "info_required", "approved", "denied", "cancelled"];
 
@@ -148,19 +149,30 @@ function RequestPanel({ request }: { request: AdminRequestDto }) {
         <History request={request} />
       </details>
       {(undecided || request.status === "denied") && <Decide request={request} gear={items} />}
-      {request.status === "approved" && <Revoke id={request.id} />}
+      {request.status === "approved" && <Revoke request={request} />}
     </div>
   );
 }
 
 const refresh = () => queryClient.invalidateQueries();
+/** Show the new version if the renter has edited the request in the meantime. */
+const refreshIfChanged = (error: Error) => {
+  if (error instanceof ApiFailure && error.code === "changed") void refresh();
+};
 
 function Decide({ request, gear }: { request: AdminRequestDto; gear: GearItem[] }) {
-  const review = useReview(request.id);
+  const { id, revision } = request;
+  const review = useReview(id, revision);
   const [message, setMessage] = useState("");
-  const ask = useMutation({ mutationFn: () => api.requestInfo(request.id, message), onSuccess: refresh });
-  const deny = useMutation({ mutationFn: () => api.deny(request.id, message), onSuccess: refresh });
-  const busy = ask.isPending || deny.isPending;
+  const after = { onSuccess: refresh, onError: refreshIfChanged };
+  const ask = useMutation({ mutationFn: () => api.requestInfo(id, revision, message), ...after });
+  const deny = useMutation({ mutationFn: () => api.deny(id, revision, message), ...after });
+  // Kept here because the form below starts over when the request changes, and the error has to outlast that.
+  const approve = useMutation({
+    mutationFn: (choice: Choice) => api.approve(id, { ...choice, revision, message }),
+    ...after,
+  });
+  const busy = ask.isPending || deny.isPending || approve.isPending;
 
   const messageField = (
     <Field name="message" label="Message to the renter" hint="Required when asking for more information.">
@@ -185,7 +197,7 @@ function Decide({ request, gear }: { request: AdminRequestDto; gear: GearItem[] 
       </button>
     </>
   );
-  const errors = <ErrorNotice error={ask.error ?? deny.error} />;
+  const errors = <ErrorNotice error={approve.error ?? ask.error ?? deny.error} />;
 
   if (!review.data) {
     return (
@@ -198,32 +210,41 @@ function Decide({ request, gear }: { request: AdminRequestDto; gear: GearItem[] 
     );
   }
   return (
-    <Approve request={request} gear={gear} review={review.data} message={message} otherActions={otherActions}>
+    <Approve
+      key={revision}
+      request={request}
+      gear={gear}
+      review={review.data}
+      busy={busy}
+      approving={approve.isPending}
+      onApprove={(choice) => approve.mutate(choice)}
+      otherActions={otherActions}
+    >
       {messageField}
       {errors}
     </Approve>
   );
 }
 
+type Choice = Omit<ApproveInput, "revision" | "message">;
+
 interface ApproveProps {
   request: AdminRequestDto;
   gear: GearItem[];
   review: ReviewDto;
-  message: string;
+  busy: boolean;
+  approving: boolean;
+  onApprove: (choice: Choice) => void;
   otherActions: ReactNode;
   children: ReactNode;
 }
 
-function Approve({ request, gear, review, message, otherActions, children }: ApproveProps) {
+function Approve({ request, gear, review, busy, approving, onApprove, otherActions, children }: ApproveProps) {
   const { details } = request;
   const [ski, setSki] = useState<string | null>(review.suggestedSkis[0] ?? null);
   const [boots, setBoots] = useState<string | null>(review.suggestedBoots[0] ?? null);
   const [withoutSkins, setWithoutSkins] = useState(false);
   const [personId, setPersonId] = useState<number | null>(null);
-  const approve = useMutation({
-    mutationFn: () => api.approve(request.id, { ski, boots, message, withoutSkins, personId }),
-    onSuccess: refresh,
-  });
 
   const person = review.person ?? review.candidates.find((c) => c.id === personId) ?? null;
   const skins = ski ? review.skins[ski] : undefined;
@@ -306,15 +327,14 @@ function Approve({ request, gear, review, message, otherActions, children }: App
         />
       )}
       {children}
-      <ErrorNotice error={approve.error} />
       <div className="actions">
         <button
           type="button"
           className="primary"
-          disabled={!ready || approve.isPending}
-          onClick={() => approve.mutate()}
+          disabled={!ready || busy}
+          onClick={() => onApprove({ ski, boots, withoutSkins, personId })}
         >
-          {approve.isPending ? "Approving…" : "Approve"}
+          {approving ? "Approving…" : "Approve"}
         </button>
         {otherActions}
       </div>
@@ -386,9 +406,13 @@ function GearSelect({ label, kind, gear, suggested, free, value, hint, onChange 
   );
 }
 
-function Revoke({ id }: { id: number }) {
+function Revoke({ request: { id, revision } }: { request: AdminRequestDto }) {
   const [message, setMessage] = useState("");
-  const revoke = useMutation({ mutationFn: () => api.deny(id, message), onSuccess: refresh });
+  const revoke = useMutation({
+    mutationFn: () => api.deny(id, revision, message),
+    onSuccess: refresh,
+    onError: refreshIfChanged,
+  });
   return (
     <details>
       <summary>Revoke approval</summary>

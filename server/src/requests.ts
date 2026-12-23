@@ -46,6 +46,7 @@ interface RequestRow {
   assigned: string | null;
   approval_id: number | null;
   created_at: string;
+  revision: number;
 }
 
 interface EventRow {
@@ -128,7 +129,10 @@ export class Requests {
     this.#today = deps.today;
   }
 
-  /** Run gear DB changes one at a time, so that two people can't be given the same skis. */
+  /**
+   * Run gear DB changes one at a time, so that two people can't be given the same skis. Edits and decisions wait their
+   * turn too, so that a request can't change while it's being approved.
+   */
   #exclusively<T>(work: () => Promise<T>): Promise<T> {
     const result = this.#queue.then(work);
     this.#queue = result.catch(() => {});
@@ -146,6 +150,15 @@ export class Requests {
   #ownRow(id: number, user: User): RequestRow {
     const row = this.#row(id);
     if (row.user_id !== user.id) throw notFound();
+    return row;
+  }
+
+  /** A request to decide on. Refuses if the renter has edited it since the admin looked at it. */
+  #reviewedRow(id: number, revision: number): RequestRow {
+    const row = this.#row(id);
+    if (row.revision !== revision) {
+      throw conflict("changed", "The renter has edited this request since you opened it. Check it again, then decide.");
+    }
     return row;
   }
 
@@ -212,6 +225,7 @@ export class Requests {
       const user = this.#users.byId(row.user_id)!;
       return {
         ...dto,
+        revision: row.revision,
         requester: { name: user.name, email: user.email },
         approvalMissing:
           row.status === "approved" &&
@@ -357,32 +371,34 @@ export class Requests {
   }
 
   /** Change an undecided request. This also answers a request for more information. */
-  async update(user: User, id: number, input: RequestInput, saveProfile: boolean, reply: string): Promise<RequestDto> {
-    this.#ownRow(id, user);
-    const { snapshot } = await this.#inventory.view();
-    if (!OPEN.includes(this.#ownRow(id, user).status)) {
-      throw conflict("not_editable", "This request has already been decided, so it can't be edited.");
-    }
-    const details = this.#validate(user, input, snapshot, id);
-    this.#db.transaction(() => {
-      this.#db
-        .prepare(
-          `UPDATE requests SET status = 'requested', hold_start = ?, hold_end = ?, input = ?, details = ?,
-             updated_at = ? WHERE id = ?`,
-        )
-        .run(
-          details.hold.start,
-          details.hold.end,
-          JSON.stringify(input),
-          JSON.stringify(details),
-          new Date().toISOString(),
-          id,
-        );
-      this.#log(id, user.name, "updated", reply);
-      if (saveProfile && details.forWhom === "self") this.#users.saveProfile(user.id, profileOf(input));
-    })();
-    this.#notifyAdmins(id, user, details, { reply: reply || null });
-    return this.#toDtos([this.#row(id)])[0]!;
+  update(user: User, id: number, input: RequestInput, saveProfile: boolean, reply: string): Promise<RequestDto> {
+    return this.#exclusively(async () => {
+      this.#ownRow(id, user);
+      const { snapshot } = await this.#inventory.view();
+      if (!OPEN.includes(this.#ownRow(id, user).status)) {
+        throw conflict("not_editable", "This request has already been decided, so it can't be edited.");
+      }
+      const details = this.#validate(user, input, snapshot, id);
+      this.#db.transaction(() => {
+        this.#db
+          .prepare(
+            `UPDATE requests SET status = 'requested', hold_start = ?, hold_end = ?, input = ?, details = ?,
+               updated_at = ?, revision = revision + 1 WHERE id = ?`,
+          )
+          .run(
+            details.hold.start,
+            details.hold.end,
+            JSON.stringify(input),
+            JSON.stringify(details),
+            new Date().toISOString(),
+            id,
+          );
+        this.#log(id, user.name, "updated", reply);
+        if (saveProfile && details.forWhom === "self") this.#users.saveProfile(user.id, profileOf(input));
+      })();
+      this.#notifyAdmins(id, user, details, { reply: reply || null });
+      return this.#toDtos([this.#row(id)])[0]!;
+    });
   }
 
   cancel(user: User, id: number): Promise<void> {
@@ -399,17 +415,19 @@ export class Requests {
     });
   }
 
-  async requestInfo(admin: User, id: number, message: string): Promise<void> {
-    const row = this.#row(id);
-    if (!OPEN.includes(row.status)) throw conflict("not_open", "This request has already been decided.");
-    this.#setStatus(id, "info_required", admin.name, "asked for more information", message);
-    await this.#notifyRenter(id, message, null);
+  requestInfo(admin: User, id: number, revision: number, message: string): Promise<void> {
+    return this.#exclusively(async () => {
+      const row = this.#reviewedRow(id, revision);
+      if (!OPEN.includes(row.status)) throw conflict("not_open", "This request has already been decided.");
+      this.#setStatus(id, "info_required", admin.name, "asked for more information", message);
+      await this.#notifyRenter(id, message, null);
+    });
   }
 
   /** Deny a request, or revoke an approval. */
-  deny(admin: User, id: number, message: string): Promise<void> {
+  deny(admin: User, id: number, revision: number, message: string): Promise<void> {
     return this.#exclusively(async () => {
-      const row = this.#row(id);
+      const row = this.#reviewedRow(id, revision);
       if (row.status === "approved") {
         this.#assertChangeable(row, await this.#inventory.fresh());
         await this.#geardb.deleteApproval(row.approval_id!);
@@ -424,7 +442,7 @@ export class Requests {
 
   approve(admin: User, id: number, input: ApproveInput): Promise<void> {
     return this.#exclusively(async () => {
-      const row = this.#row(id);
+      const row = this.#reviewedRow(id, input.revision);
       const details = JSON.parse(row.details) as RequestDetails;
       const requester = this.#users.byId(row.user_id)!;
       if (row.status === "approved" || row.status === "cancelled") {

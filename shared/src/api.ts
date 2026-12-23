@@ -67,6 +67,8 @@ export interface RequestDto {
 }
 
 export interface AdminRequestDto extends RequestDto {
+  /** Goes up with every edit by the renter. Decisions have to say which one they're about. */
+  revision: number;
   requester: { name: string; email: string };
   /** Approved here, but its approval has since disappeared from the gear DB. */
   approvalMissing: boolean;
@@ -99,6 +101,8 @@ export interface ReviewDto {
 }
 
 export interface ApproveInput {
+  /** The version of the request that the admin was looking at. */
+  revision: number;
   ski: string | null;
   boots: string | null;
   message: string;

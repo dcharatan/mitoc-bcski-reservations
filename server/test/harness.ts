@@ -91,7 +91,8 @@ export async function startApp(env: Record<string, string> = {}) {
     const client = new Client(app);
     const before = outbox.length;
     const response = await client.call("POST", "/api/auth/link", { email, turnstile: "harness" });
-    if (response.status !== 204) throw new Error(`Couldn't get a link: ${JSON.stringify(response.body)}`);
+    // Without trips it's a 503 for everybody, but admins get their link anyway.
+    if (![204, 503].includes(response.status)) throw new Error(`Couldn't get a link: ${JSON.stringify(response.body)}`);
     const link = outbox.slice(before).find((e) => e.subject.includes("sign-in"));
     if (!link) throw new Error("No link was sent");
     const token = /\/login\/verify[^#]*#([\w-]+)/.exec(link.text)![1]!;

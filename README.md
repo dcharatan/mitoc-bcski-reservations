@@ -92,7 +92,8 @@ or
 docker build -t bcski . && docker run --env-file .env -e DATABASE_PATH=/data/app.db -v bcski-data:/data -p 3000:3000 bcski
 ```
 
-Put it behind a reverse proxy that provides HTTPS. Run only one instance: the database is a SQLite file, and changes to
+Put it behind a reverse proxy that provides HTTPS, and set `TRUST_PROXY=1` so that rate limits apply to visitors rather
+than to the proxy. Run only one instance: the database is a SQLite file, and changes to
 the gear database are serialized within the process so that nothing is double-booked. Back up the database file.
 
 ### Spam protection

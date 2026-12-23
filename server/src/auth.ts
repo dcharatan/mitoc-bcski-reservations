@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Connections } from "./connections.ts";
 import { randomToken, sha256 } from "./crypto.ts";
 import type { Db } from "./db.ts";
-import { AppError } from "./errors.ts";
+import { AppError, UpstreamError } from "./errors.ts";
 import type { Emails } from "./mail/emails.ts";
 import type { TripsClient } from "./upstream/trips.ts";
 import type { User, Users } from "./users.ts";
@@ -43,12 +43,24 @@ export class Auth {
 
   /**
    * Email a sign-in link to this address if it's the main one on a MITOC Trips account.
-   * The caller must not reveal whether it was.
+   * The caller must not reveal whether it was. If trips can't be asked, this fails for everybody, including the admins
+   * who do get a link, so that the answer doesn't give away who they are.
    */
   async sendLink(email: string, next: string | null): Promise<void> {
-    const user = await this.#lookUp(email);
-    if (!user) return;
+    const { user, failure } = await this.#lookUp(email);
+    if (user) this.#emailLink(user, email, next);
+    if (failure instanceof UpstreamError) {
+      console.warn(failure.message, failure.cause);
+      throw new AppError(
+        failure.status,
+        failure.code,
+        `${failure.needsToken ? "This site isn't connected to MITOC Trips" : "Couldn't reach MITOC Trips"}, so only admins can sign in right now. If this is an admin's address, a sign-in link is on its way.`,
+      );
+    }
+    if (failure) throw failure;
+  }
 
+  #emailLink(user: User, email: string, next: string | null): void {
     const recent = this.#db
       .prepare<[number, string], number>("SELECT count(*) FROM login_tokens WHERE user_id = ? AND created_at > ?")
       .pluck()
@@ -62,17 +74,18 @@ export class Auth {
     this.#emails.login({ id: user.id, email }, token, next);
   }
 
-  async #lookUp(email: string): Promise<User | null> {
+  /** Admins are found even if trips fails: they have to be able to get in to renew the token that this depends on. */
+  async #lookUp(email: string): Promise<{ user: User | null; failure: unknown }> {
+    let failure: unknown = null;
     try {
       const participant = await this.#trips.findByEmail(email);
       this.#connections.markWorking("trips");
-      if (participant) return this.#users.save(participant);
+      if (participant) return { user: this.#users.save(participant), failure };
     } catch (error) {
-      // Admins have to be able to get in to renew the token that this depends on.
-      if (!this.#users.isAdminEmail(email)) throw error;
       this.#connections.noteFailure(error);
+      failure = error;
     }
-    return this.#users.isAdminEmail(email) ? this.#users.byAdminEmail(email) : null;
+    return { user: this.#users.isAdminEmail(email) ? this.#users.byAdminEmail(email) : null, failure };
   }
 
   /** Match admins to their trips accounts. They may have signed in before that was possible. */

@@ -19,12 +19,12 @@ import type { Config } from "./config.ts";
 import { Connections, SERVICES, testToken } from "./connections.ts";
 import { verifySigned } from "./crypto.ts";
 import type { Db } from "./db.ts";
-import { AppError, UpstreamError } from "./errors.ts";
+import { AppError, RejectedError, UpstreamError } from "./errors.ts";
 import { securityHeaders } from "./headers.ts";
 import { Inventory } from "./inventory.ts";
 import { Emails, type NotificationScope } from "./mail/emails.ts";
 import type { Mailer } from "./mail/mailer.ts";
-import { RateLimiter } from "./rateLimit.ts";
+import { LIMITS, RateLimiter } from "./rateLimit.ts";
 import { Requests } from "./requests.ts";
 import { GeardbClient, type KnownApproval } from "./upstream/geardb.ts";
 import { checkTurnstile } from "./turnstile.ts";
@@ -65,6 +65,7 @@ const affirmations = z.object({
   ownRisk: z.boolean(),
 });
 const message = z.string().trim().max(TEXT_MAX);
+const revision = z.number().int();
 
 /** The form checks these too, but a request mustn't get through without them. */
 function requireAffirmations(given: Affirmations, input: RequestInput): void {
@@ -146,9 +147,12 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     connections.noteFailure(error);
     if (error instanceof AppError) {
       if (error instanceof UpstreamError) console.warn(error.message, error.cause);
+      if (error instanceof RejectedError) console.warn(error.detail);
+      // Everything under /api/admin/ checks that it's talking to an admin before doing anything else.
+      const forAdmin = error instanceof RejectedError && c.req.path.startsWith("/api/admin/");
       const body: ApiError = {
         error: error.code,
-        message: error.message,
+        message: forAdmin ? error.detail : error.message,
         ...(error.fields && { fields: error.fields }),
       };
       return c.json(body, error.status as ContentfulStatusCode);
@@ -183,7 +187,7 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
 
   /** For addresses that work without signing in. */
   const strict = async (c: Context, next: () => Promise<void>) => {
-    limiter.check(`${c.req.path} ${clientIp(c)}`);
+    limiter.check(`${c.req.path} ${clientIp(c)}`, LIMITS.signedOut);
     await next();
   };
 
@@ -275,6 +279,7 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     const user = auth.user(c);
     const body = parse(z.object({ input: requestInput, saveProfile: z.boolean(), affirmations }), await bodyOf(c));
     requireAffirmations(body.affirmations, body.input);
+    limiter.check(`submissions ${user.id}`, LIMITS.submissions);
     return c.json(await requests.create(user, body.input, body.saveProfile), 201);
   });
 
@@ -285,17 +290,21 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
       await bodyOf(c),
     );
     requireAffirmations(body.affirmations, body.input);
+    limiter.check(`submissions ${user.id}`, LIMITS.submissions);
     return c.json(await requests.update(user, idOf(c), body.input, body.saveProfile, body.reply));
   });
 
   app.post("/api/requests/:id/cancel", async (c) => {
-    await requests.cancel(auth.user(c), idOf(c));
+    const user = auth.user(c);
+    limiter.check(`gear changes ${user.id}`, LIMITS.gearChanges);
+    await requests.cancel(user, idOf(c));
     return c.body(null, 204);
   });
 
   app.post("/api/requests/:id/modify", async (c) => {
     const user = auth.user(c);
     const change = parse(z.object({ ski: gearId.nullable(), boots: gearId.nullable() }), await bodyOf(c));
+    limiter.check(`gear changes ${user.id}`, LIMITS.gearChanges);
     await requests.modify(user, idOf(c), change);
     return c.body(null, 204);
   });
@@ -321,6 +330,7 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     const admin = auth.admin(c);
     const body = parse(
       z.object({
+        revision,
         ski: gearId.nullable(),
         boots: gearId.nullable(),
         message,
@@ -335,14 +345,15 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
 
   app.post("/api/admin/requests/:id/deny", async (c) => {
     const admin = auth.admin(c);
-    await requests.deny(admin, idOf(c), parse(z.object({ message }), await bodyOf(c)).message);
+    const body = parse(z.object({ revision, message }), await bodyOf(c));
+    await requests.deny(admin, idOf(c), body.revision, body.message);
     return c.body(null, 204);
   });
 
   app.post("/api/admin/requests/:id/request-info", async (c) => {
     const admin = auth.admin(c);
-    const body = parse(z.object({ message: message.min(1, "Say what you need to know.") }), await bodyOf(c));
-    await requests.requestInfo(admin, idOf(c), body.message);
+    const body = parse(z.object({ revision, message: message.min(1, "Say what you need to know.") }), await bodyOf(c));
+    await requests.requestInfo(admin, idOf(c), body.revision, body.message);
     return c.body(null, 204);
   });
 
