@@ -46,9 +46,9 @@ export class Auth {
    * The caller must not reveal whether it was. If trips can't be asked, this fails for everybody, including the admins
    * who do get a link, so that the answer doesn't give away who they are.
    */
-  async sendLink(email: string, next: string | null): Promise<void> {
+  async sendLink(email: string, next: string | null, siteUrl: string): Promise<void> {
     const { user, failure } = await this.#lookUp(email);
-    if (user) this.#emailLink(user, email, next);
+    if (user) this.#emailLink(user, email, next, siteUrl);
     if (failure instanceof UpstreamError) {
       console.warn(failure.message, failure.cause);
       throw new AppError(
@@ -60,7 +60,7 @@ export class Auth {
     if (failure) throw failure;
   }
 
-  #emailLink(user: User, email: string, next: string | null): void {
+  #emailLink(user: User, email: string, next: string | null, siteUrl: string): void {
     const recent = this.#db
       .prepare<[number, string], number>("SELECT count(*) FROM login_tokens WHERE user_id = ? AND created_at > ?")
       .pluck()
@@ -71,7 +71,7 @@ export class Auth {
     this.#db
       .prepare("INSERT INTO login_tokens (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
       .run(sha256(token), user.id, new Date().toISOString(), fromNow(LINK_MINUTES * 60_000));
-    this.#emails.login({ id: user.id, email }, token, next);
+    this.#emails.login({ id: user.id, email }, token, next, siteUrl);
   }
 
   /** Admins are found even if trips fails: they have to be able to get in to renew the token that this depends on. */

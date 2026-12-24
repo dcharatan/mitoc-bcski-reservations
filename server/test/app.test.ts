@@ -193,6 +193,45 @@ describe("signing in", () => {
   });
 });
 
+describe("a second address", () => {
+  const SECOND = "https://ski.example.org";
+  const env = { APP_URL: "https://skis.test", OTHER_URLS: `${SECOND}/` };
+  let two: Harness;
+  beforeEach(async () => {
+    two = await startApp(env);
+    await two.connect();
+  });
+  afterEach(() => two.close());
+
+  const linkFrom = async (origin?: string) => {
+    const headers: Record<string, string> = origin ? { Origin: origin } : {};
+    const { status } = await new Client(two.app).call(
+      "POST",
+      "/api/auth/link",
+      { email: "robin@example.com" },
+      headers,
+    );
+    return { status, link: /https:\S+\/login\/verify/.exec(two.outbox.at(-1)?.text ?? "")?.[0] };
+  };
+
+  it("sends people back to the address they're using", async () => {
+    expect(await linkFrom(SECOND)).toEqual({ status: 204, link: `${SECOND}/login/verify` });
+    expect(await linkFrom("https://skis.test")).toEqual({ status: 204, link: "https://skis.test/login/verify" });
+    expect(await linkFrom()).toEqual({ status: 204, link: "https://skis.test/login/verify" });
+  });
+
+  it("still turns other sites away", async () => {
+    two.outbox.length = 0;
+    for (const origin of ["https://www.example.org", "http://ski.example.org", `${SECOND}.evil.example`, "null"]) {
+      expect((await linkFrom(origin)).status).toBe(403);
+    }
+    expect(two.outbox).toEqual([]);
+  });
+
+  it("has to be as secure as the first", () =>
+    expect(startApp({ ...env, OTHER_URLS: "http://ski.example.org" })).rejects.toThrow(/https/));
+});
+
 describe("Turnstile", () => {
   const realFetch = globalThis.fetch;
   const askCloudflare = vi.fn<(body: { secret: string; response: string }) => object>();

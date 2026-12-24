@@ -163,13 +163,14 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
   app.notFound((c) => c.json<ApiError>({ error: "not_found", message: "Not found." }, 404));
 
   const headers = Object.entries(securityHeaders(config));
-  const ownOrigin = new URL(config.APP_URL).origin;
+  /** Every address of this site, by the origin that browsers send. */
+  const ownUrls = new Map([config.APP_URL, ...config.OTHER_URLS].map((url) => [new URL(url).origin, url]));
   app.use(async (c, next) => {
     for (const [name, value] of headers) c.header(name, value);
     c.header("Cache-Control", "no-store");
     // Along with SameSite cookies and JSON-only bodies, this keeps other sites from acting on a user's behalf.
     const origin = c.req.header("Origin");
-    if (c.req.method !== "GET" && origin && origin !== ownOrigin) {
+    if (c.req.method !== "GET" && origin && !ownUrls.has(origin)) {
       throw new AppError(403, "bad_origin", "That request came from another site.");
     }
     await next();
@@ -204,7 +205,9 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     );
     if (config.TURNSTILE_SECRET_KEY) await checkTurnstile(config.TURNSTILE_SECRET_KEY, turnstile ?? null);
     const isLocalPath = next && /^\/(?![/\\])/.test(next);
-    await auth.sendLink(email.trim().toLowerCase(), isLocalPath ? next : null);
+    // Being signed in only counts for one address, so the link has to lead back to the one they're using.
+    const siteUrl = ownUrls.get(c.req.header("Origin") ?? "") ?? config.APP_URL;
+    await auth.sendLink(email.trim().toLowerCase(), isLocalPath ? next : null, siteUrl);
     return c.body(null, 204);
   });
 

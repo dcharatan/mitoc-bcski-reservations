@@ -126,12 +126,12 @@ ${footer ? `<p style="margin:0 0 16px;font-size:14px;color:#666">${escape(footer
     this.#mailer.send({ to: to.email, subject, html, text, unsubscribeUrl });
   }
 
-  login(to: { id: number; email: string }, token: string, next: string | null): void {
+  login(to: { id: number; email: string }, token: string, next: string | null, siteUrl: string): void {
     const query = next ? `?next=${encodeURIComponent(next)}` : "";
     this.#send(to, {
       subject: "Your sign-in link for MITOC ski reservations",
       intro: "Use this link to sign in. It expires in 30 minutes, so don't forward this email.",
-      button: { label: "Sign in", url: `${this.#appUrl}/login/verify${query}#${token}` },
+      button: { label: "Sign in", url: `${siteUrl}/login/verify${query}#${token}` },
       scope: "requests",
       footer: "If you didn't ask for this, you can ignore it. Turning off notifications doesn't affect sign-in links.",
     });

@@ -6,6 +6,17 @@ const schema = z.object({
   NODE_ENV: z.string().default("production"),
   /** Public address of this site, used in emails. */
   APP_URL: url,
+  /** Other addresses that the same site can be used at, comma-separated. */
+  OTHER_URLS: z
+    .string()
+    .default("")
+    .transform((s) =>
+      s
+        .split(",")
+        .map((u) => u.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(url)),
   /** Encrypts the stored site tokens and signs unsubscribe links. */
   APP_SECRET: z.string().min(32, "APP_SECRET must be at least 32 characters"),
   ADMIN_EMAILS: z
@@ -40,5 +51,9 @@ export function loadConfig(env: object): Config {
   if (!config.TURNSTILE_SITE_KEY !== !config.TURNSTILE_SECRET_KEY) {
     throw new Error("Invalid configuration: set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither.");
   }
-  return { ...config, secureCookies: config.APP_URL.startsWith("https://") };
+  const isHttps = (address: string) => address.startsWith("https://");
+  if (config.OTHER_URLS.some((other) => isHttps(other) !== isHttps(config.APP_URL))) {
+    throw new Error("Invalid configuration: APP_URL and OTHER_URLS must all be https, or all http.");
+  }
+  return { ...config, secureCookies: isHttps(config.APP_URL) };
 }

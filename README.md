@@ -78,6 +78,24 @@ database. Cloudflare can restore it to any moment in the last 30 days. Logs are 
 Observability tab, or `npx wrangler tail`. `npm run dev:worker` is like `npm run dev`, but runs the server in
 Cloudflare's runtime instead of Node.
 
+#### A second address
+
+The site can also be used at [ski.mitoc.org](https://ski.mitoc.org). The DNS for `mitoc.org` isn't on Cloudflare, so
+that address is a [custom hostname](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/) of
+`mitocski.com` (free for the first 100). To set it up:
+
+1. In the DNS settings of `mitocski.com`, add an `AAAA` record named `origin` with the address `100::`, proxied. The
+   address is a placeholder: the Worker answers instead.
+2. Under SSL/TLS › Custom Hostnames of `mitocski.com`, turn on Cloudflare for SaaS and make `origin.mitocski.com` the
+   fallback origin. Once that's active, add the custom hostname `ski.mitoc.org` with HTTP validation.
+3. In the DNS of `mitoc.org`, add a `CNAME` record from `ski` to `origin.mitocski.com`. Keep it there: the certificate is
+   renewed through it.
+4. Add `ski.mitoc.org` to the hostnames of the Turnstile widget.
+5. Deploy. `wrangler.jsonc` has a route for the address, and lists it in `OTHER_URLS`.
+
+Both addresses share everything except sign-ins. Sign-in links lead back to the address they were requested from; all
+other emails link to `APP_URL`.
+
 ### On an ordinary server
 
 Copy `.env.example` to `.env` and fill it in. Then either:
