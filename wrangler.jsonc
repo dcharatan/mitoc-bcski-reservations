@@ -7,9 +7,9 @@
   "compatibility_flags": ["nodejs_compat"],
 
   "routes": [
-    // Cloudflare creates the DNS record and the certificate. To move the site, change APP_URL too.
+    // Cloudflare creates the DNS record and the certificate.
     { "pattern": "mitocski.com", "custom_domain": true },
-    // Not on Cloudflare's DNS, so it comes in as a custom hostname of mitocski.com. See "A second address" in the README.
+    // Not on Cloudflare's DNS, so it comes in as a custom hostname of mitocski.com. See "Addresses" in the README.
     { "pattern": "ski.mitoc.org/*", "zone_name": "mitocski.com" },
   ],
   "workers_dev": false,
@@ -18,9 +18,9 @@
   "vars": {
     "NODE_ENV": "production",
     // Public address of this site, used in emails.
-    "APP_URL": "https://mitocski.com",
+    "APP_URL": "https://ski.mitoc.org",
     // Other addresses it can be used at, comma-separated.
-    "OTHER_URLS": "https://ski.mitoc.org",
+    "OTHER_URLS": "https://mitocski.com",
     // Comma-separated.
     "ADMIN_EMAILS": "charatan@mit.edu, trossy@mit.edu",
     "MAIL_FROM": "MITOC Ski Reservations <noreply@mitocski.com>",

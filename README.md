@@ -49,7 +49,8 @@ its metadata: phone photos usually include where they were taken.
 
 ### On Cloudflare
 
-`wrangler.jsonc` has all the settings except the secrets. It runs at [mitocski.com](https://mitocski.com), which has to be
+`wrangler.jsonc` has all the settings except the secrets. It runs at [ski.mitoc.org](https://ski.mitoc.org) and
+[mitocski.com](https://mitocski.com), which has to be
 in the same Cloudflare account. You need:
 
 - The Workers Paid plan (5 USD a month). On the free plan, Cloudflare only delivers email to addresses that you have
@@ -78,10 +79,11 @@ database. Cloudflare can restore it to any moment in the last 30 days. Logs are 
 Observability tab, or `npx wrangler tail`. `npm run dev:worker` is like `npm run dev`, but runs the server in
 Cloudflare's runtime instead of Node.
 
-#### A second address
+#### Addresses
 
-The site can also be used at [ski.mitoc.org](https://ski.mitoc.org). The DNS for `mitoc.org` isn't on Cloudflare, so
-that address is a [custom hostname](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/) of
+The main address is [ski.mitoc.org](https://ski.mitoc.org); `mitocski.com` works too, and is what emails are sent from.
+The DNS for `mitoc.org` isn't on Cloudflare, so
+the main address is a [custom hostname](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/) of
 `mitocski.com` (free for the first 100). To set it up:
 
 1. In the DNS settings of `mitocski.com`, add an `AAAA` record named `origin` with the address `100::`, proxied. The
@@ -91,7 +93,7 @@ that address is a [custom hostname](https://developers.cloudflare.com/cloudflare
 3. In the DNS of `mitoc.org`, add a `CNAME` record from `ski` to `origin.mitocski.com`. Keep it there: the certificate is
    renewed through it.
 4. Add `ski.mitoc.org` to the hostnames of the Turnstile widget.
-5. Deploy. `wrangler.jsonc` has a route for the address, and lists it in `OTHER_URLS`.
+5. Deploy. `wrangler.jsonc` has a route for the address, and it's the `APP_URL`. `mitocski.com` is in `OTHER_URLS`.
 
 Both addresses share everything except sign-ins. Sign-in links lead back to the address they were requested from; all
 other emails link to `APP_URL`.
