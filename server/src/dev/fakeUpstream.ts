@@ -1,13 +1,12 @@
 /**
- * A stand-in for MITOC Trips and the gear DB, for development and tests. There
- * is no test copy of the real ones, so nothing but production should ever talk
- * to them. It mimics what we know of their APIs: session cookies, CSRF checks,
+ * A stand-in for the gear DB, for development and tests. There is no test copy
+ * of the real one, so nothing but production should ever talk to that. It mimics
+ * what we know of its API: session cookies, CSRF checks,
  * pagination, and approvals that can be created and deleted but not edited.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 
-export const FAKE_TRIPS_TOKEN = "fake-trips-session";
 export const FAKE_GEARDB_TOKEN = "fake-geardb-session";
 const CSRF = "fake-csrf-token";
 const PAGE_SIZE = 20;
@@ -97,10 +96,9 @@ function gear(
 export class FakeUpstream {
   gear: FakeGear[] = [];
   people: FakePerson[] = [];
-  participants: { id: number; name: string; email: string; avatar: string }[] = [];
   approvals: FakeApproval[] = [];
   /** Simulated trouble. */
-  expired = { trips: false, geardb: false };
+  expired = false;
   down = false;
   failDeletes = false;
   /** Accept an approval but never answer, like a timeout would look to us. */
@@ -185,18 +183,11 @@ export class FakeUpstream {
     this.people = [
       person(1, "Avery", "Admin", "charatan@mit.edu"),
       person(2, "Robin", "Renter", "robin@example.com"),
-      person(3, "Sam", "Skier", "sam@personal.example", ["sam@example.com"]),
-      // Has a trips account under another address, so their emails don't match.
-      person(4, "Max", "Mismatch", "max.old@example.com"),
+      person(3, "Sam", "Skier", "sam@example.com", ["sam@personal.example"]),
+      person(4, "Max", "Mismatch", "max@example.com", ["max.old@example.com"]),
       person(5, "Olive", "Other", "olive@example.com"),
+      person(6, "Robin", "Lookalike", "not-robin@example.com"),
     ];
-    this.participants = [
-      ["Avery Admin", "charatan@mit.edu"],
-      ["Robin Renter", "robin@example.com"],
-      ["Sam Skier", "sam@example.com"],
-      ["Max Mismatch", "max@example.com"],
-      ["Robin Lookalike", "not-robin@example.com"],
-    ].map(([name, email], i) => ({ id: i + 1, name: name!, email: email!, avatar: "" }));
     this.approve(5, ["AS-20-03", "AB-21-09"], "2027-01-07", "2027-01-12");
     this.approvals.push({
       ...this.approve(5, [], "2027-01-07", "2027-01-12"),
@@ -233,23 +224,8 @@ export class FakeUpstream {
     this.log.push(`${req.method} ${url.pathname}`);
     if (this.down) return send(502, {});
 
-    if (url.pathname === "/participants.json") {
-      if (this.expired.trips || !cookies.includes(`sessionid=${FAKE_TRIPS_TOKEN}`)) {
-        res.writeHead(302, { Location: "/accounts/login/" }).end();
-        return;
-      }
-      const ids = url.searchParams.getAll("id").map(Number);
-      if (ids.length > 0) return send(200, { participants: this.participants.filter((p) => ids.includes(p.id)) });
-      const search = (url.searchParams.get("search") ?? "").toLowerCase();
-      return send(200, {
-        participants: this.participants
-          .filter((p) => p.name.toLowerCase().includes(search) || p.email.toLowerCase().includes(search))
-          .slice(0, 20),
-      });
-    }
-
     const path = url.pathname.replace(/^\/api\/v1/, "");
-    const signedIn = !this.expired.geardb && cookies.includes(`sessionid=${FAKE_GEARDB_TOKEN}`);
+    const signedIn = !this.expired && cookies.includes(`sessionid=${FAKE_GEARDB_TOKEN}`);
     if (path === "/auth/csrf/") {
       return send(200, { csrfToken: CSRF }, { "Set-Cookie": `csrftoken=${CSRF}; Path=/; SameSite=Lax` });
     }
@@ -359,7 +335,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { today } = await import("@bcski/shared");
   const port = 4000;
   new FakeUpstream(today()).server.listen(port, "127.0.0.1", () => {
-    console.log(`Fake MITOC Trips and gear DB on http://localhost:${port}`);
-    console.log(`Enter these under Admin > Connections: ${FAKE_TRIPS_TOKEN} and ${FAKE_GEARDB_TOKEN}`);
+    console.log(`Fake gear DB on http://localhost:${port}`);
+    console.log(`Enter this under Admin > Connections: ${FAKE_GEARDB_TOKEN}`);
   });
 }

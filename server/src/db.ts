@@ -120,4 +120,27 @@ export const MIGRATIONS = [
   -- Goes up whenever the renter edits the request, so that admins can't decide on a version they haven't seen.
   ALTER TABLE requests ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
   `,
+  `
+  -- People are now identified by geardb_person_id instead of trips_id, which is no longer used. (SQLite can't drop it.)
+  -- Where several accounts belonged to the same person, keep the first.
+  UPDATE requests SET user_id = (
+    SELECT min(k.id) FROM users k JOIN users u ON u.geardb_person_id = k.geardb_person_id WHERE u.id = requests.user_id
+  ) WHERE user_id IN (SELECT id FROM users WHERE geardb_person_id IS NOT NULL);
+  UPDATE admin_addresses SET user_id = (
+    SELECT min(k.id) FROM users k JOIN users u ON u.geardb_person_id = k.geardb_person_id
+    WHERE u.id = admin_addresses.user_id
+  ) WHERE user_id IN (SELECT id FROM users WHERE geardb_person_id IS NOT NULL);
+  UPDATE users SET geardb_person_id = NULL WHERE geardb_person_id IS NOT NULL
+    AND id NOT IN (SELECT min(id) FROM users WHERE geardb_person_id IS NOT NULL GROUP BY geardb_person_id);
+  CREATE UNIQUE INDEX users_by_person ON users(geardb_person_id);
+  UPDATE users SET trips_id = NULL;
+
+  -- Forget the token for MITOC Trips, and everybody who signed in by way of it.
+  DELETE FROM credentials WHERE service = 'trips';
+  DELETE FROM sessions;
+  DELETE FROM login_tokens;
+  -- The address that the link went to. Only links sent to an admin address make somebody an admin.
+  ALTER TABLE login_tokens ADD COLUMN email TEXT NOT NULL DEFAULT '';
+  ALTER TABLE sessions ADD COLUMN email TEXT NOT NULL DEFAULT '';
+  `,
 ];

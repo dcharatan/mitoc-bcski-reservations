@@ -47,6 +47,9 @@ const approval = z.object({
   ),
 });
 
+/** What a search says about somebody. It leaves out alternate emails, membership and so on. */
+const foundPerson = person.pick({ id: true, firstName: true, lastName: true, email: true });
+
 const account = z.object({
   loggedIn: z.boolean(),
   user: z
@@ -61,6 +64,7 @@ const account = z.object({
 export type GeardbType = z.infer<typeof gearType>;
 export type GeardbItem = z.infer<typeof gear> & { type: GeardbType };
 export type GeardbPerson = z.infer<typeof person>;
+export type FoundPerson = z.infer<typeof foundPerson>;
 export type GeardbApproval = z.infer<typeof approval>;
 
 export interface NewApproval {
@@ -88,6 +92,8 @@ const APPROVER_GROUPS = [24, 26];
 
 const MAX_PAGES = 100;
 const MAX_PEOPLE = 10;
+/** Anybody can cause this search, and a short address is part of many others. */
+const MAX_EMAIL_PAGES = 3;
 
 const isMissing = (error: unknown) => error instanceof AppError && error.code === "geardb_missing";
 
@@ -147,6 +153,7 @@ export class GeardbClient {
     params: Record<string, string>,
     schema: z.ZodType<T>,
     stop: (item: T) => boolean = () => false,
+    maxPages = MAX_PAGES,
   ): Promise<{ count: number; items: Map<T["id"], T> }> {
     const page = z.object({ count: z.number(), results: z.array(schema) });
     const items = new Map<T["id"], T>();
@@ -158,7 +165,7 @@ export class GeardbClient {
       const { count, results } = result.data;
       for (const item of results) items.set(item.id, item);
       read += results.length;
-      if (read >= count || results.length === 0 || n === MAX_PAGES || results.some(stop)) return { count, items };
+      if (read >= count || results.length === 0 || n === maxPages || results.some(stop)) return { count, items };
     }
   }
 
@@ -237,6 +244,18 @@ export class GeardbClient {
     // Search results leave out alternate emails, membership and so on.
     const people = await Promise.all(results.slice(0, MAX_PEOPLE).map(({ id }) => this.person(id)));
     return people.filter((p) => p !== null);
+  }
+
+  /**
+   * Whoever has this as their main address. Takes the same time whether or not there is anybody, so that signing in
+   * doesn't reveal it.
+   */
+  async personByMainEmail(email: string): Promise<FoundPerson | null> {
+    const matches = (p: FoundPerson) => p.email?.toLowerCase() === email.toLowerCase();
+    const { items } = await this.#pages("/people/", { q: email }, foundPerson, matches, MAX_EMAIL_PAGES);
+    const found = [...items.values()].filter(matches);
+    if (found.length > 1) console.warn("Several people in the gear database share a main email address.");
+    return found.length === 1 ? found[0]! : null;
   }
 
   /** Everybody with exactly this address, main or alternate. Normally that's at most one person. */

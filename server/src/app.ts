@@ -14,7 +14,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import { Auth } from "./auth.ts";
+import { Auth, type SignedInUser } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { Connections, SERVICES, testToken } from "./connections.ts";
 import { verifySigned } from "./crypto.ts";
@@ -28,8 +28,7 @@ import { LIMITS, RateLimiter } from "./rateLimit.ts";
 import { Requests } from "./requests.ts";
 import { GeardbClient, type KnownApproval } from "./upstream/geardb.ts";
 import { checkTurnstile } from "./turnstile.ts";
-import { TripsClient } from "./upstream/trips.ts";
-import { Users, type User } from "./users.ts";
+import { Users } from "./users.ts";
 
 // These only check shapes; validateRequest() in the shared package decides what makes sense.
 const text = z.string().max(TEXT_MAX * 2);
@@ -73,7 +72,7 @@ function requireAffirmations(given: Affirmations, input: RequestInput): void {
   if (problem) throw new AppError(422, "invalid", "Some answers need attention.", { affirmations: problem });
 }
 const idParam = z.object({ id: z.coerce.number().int().positive() });
-const serviceParam = z.object({ service: z.enum(["trips", "geardb"]) });
+const serviceParam = z.object({ service: z.enum(SERVICES) });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -115,7 +114,6 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
   const users = new Users(db, config.ADMIN_EMAILS);
   const connections = new Connections(db, config.APP_SECRET);
   const emails = new Emails(mailer, config.APP_URL, config.APP_SECRET);
-  const trips = new TripsClient(config.TRIPS_URL, () => connections.token("trips"));
   const geardb = new GeardbClient(config.GEARDB_URL, () => connections.token("geardb"));
   const ourApprovals = db.prepare<[string], KnownApproval>(
     `SELECT approval_id AS approvalId, geardb_person_id AS personId FROM requests JOIN users ON users.id = user_id
@@ -131,13 +129,12 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     db,
     users,
     inventory,
-    trips,
     geardb,
     emails,
     appUrl: config.APP_URL,
     today,
   });
-  const auth = new Auth({ db, users, trips, emails, connections, config });
+  const auth = new Auth({ db, users, geardb, emails, connections, config });
   connections.onLost = (service) => emails.connectionLost(users.adminsToNotify(), service);
 
   const limiter = new RateLimiter(db);
@@ -223,7 +220,7 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
 
   // You
 
-  const toMe = (user: User): MeDto => ({
+  const toMe = (user: SignedInUser): MeDto => ({
     email: user.email,
     name: user.name,
     isAdmin: user.isAdmin,
@@ -372,9 +369,9 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     // Forgive pasting the whole "sessionid=…" pair.
     const token = raw.replace(/^sessionid=/, "").replace(/;$/, "");
     if (!/^[\w-]+$/.test(token)) throw new AppError(400, "bad_token", "That doesn't look like a sessionid value.");
-    connections.save(service, token, await testToken(service, token, { trips, geardb }), admin.email);
-    if (service === "geardb") inventory.clear();
-    if (service === "trips") await auth.identifyAdmins();
+    connections.save(service, token, await testToken(token, geardb), admin.email);
+    inventory.clear();
+    await auth.identifyAdmins();
     return c.json(connections.status(service));
   });
 
@@ -398,14 +395,16 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     limiter.purge();
     for (const service of SERVICES.filter((s) => connections.status(s).configured)) {
       try {
-        await testToken(service, connections.token(service), { trips, geardb });
+        await testToken(connections.token(service), geardb);
         connections.markWorking(service);
       } catch (error) {
         const expired = error instanceof AppError && error.code === "bad_token";
         connections.noteFailure(expired ? new UpstreamError(service, error.message, true) : error);
       }
     }
-    if (connections.status("geardb").ok) await requests.cleanUp();
+    if (!connections.status("geardb").ok) return;
+    await requests.cleanUp();
+    await auth.linkOldUsers();
   };
 
   return { fetch: app.fetch, maintain };

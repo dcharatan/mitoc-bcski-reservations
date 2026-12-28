@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import { emptyProfile, emptyTrip, type RequestInput } from "@bcski/shared";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
-import { FAKE_GEARDB_TOKEN, FAKE_TRIPS_TOKEN, FakeUpstream } from "../src/dev/fakeUpstream.ts";
+import { FAKE_GEARDB_TOKEN, FakeUpstream } from "../src/dev/fakeUpstream.ts";
 import type { Email } from "../src/mail/mailer.ts";
 import { openDb } from "../src/node/sqlite.ts";
 
@@ -78,7 +78,6 @@ export async function startApp(env: Record<string, string> = {}) {
         APP_URL,
         APP_SECRET: "x".repeat(32),
         ADMIN_EMAILS: `${ADMIN}, second@example.com`,
-        TRIPS_URL: url,
         GEARDB_URL: url,
         ...env,
       }),
@@ -91,7 +90,7 @@ export async function startApp(env: Record<string, string> = {}) {
     const client = new Client(app);
     const before = outbox.length;
     const response = await client.call("POST", "/api/auth/link", { email, turnstile: "harness" });
-    // Without trips it's a 503 for everybody, but admins get their link anyway.
+    // Without the gear DB it's a 503 for everybody, but admins get their link anyway.
     if (![204, 503].includes(response.status)) throw new Error(`Couldn't get a link: ${JSON.stringify(response.body)}`);
     const link = outbox.slice(before).find((e) => e.subject.includes("sign-in"));
     if (!link) throw new Error("No link was sent");
@@ -104,12 +103,11 @@ export async function startApp(env: Record<string, string> = {}) {
 
   const admin = await signIn(ADMIN);
   const connect = async () => {
-    await admin.call("PUT", "/api/admin/connections/trips", { token: FAKE_TRIPS_TOKEN });
     await admin.call("PUT", "/api/admin/connections/geardb", { token: FAKE_GEARDB_TOKEN });
   };
   const close = () => {
     db.close();
     upstream.server.close();
   };
-  return { app, start, upstream, outbox, signIn, admin, connect, close };
+  return { app, db, start, upstream, outbox, signIn, admin, connect, close };
 }

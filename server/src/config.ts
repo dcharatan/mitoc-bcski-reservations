@@ -28,7 +28,6 @@ const schema = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(z.email()).min(1)),
-  TRIPS_URL: url.default("https://mitoc-trips.mit.edu"),
   GEARDB_URL: url.default("https://mitoc-gear.mit.edu"),
   /** Cloudflare Turnstile, which keeps bots from using the sign-in page to send email. Off without these. */
   TURNSTILE_SITE_KEY: z.string().optional(),

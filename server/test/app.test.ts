@@ -73,18 +73,18 @@ const ours = () =>
     .map((a) => a.items.map((i) => (i.type === "specificItem" ? i.item.gearItem.id : "?")));
 
 describe("signing in", () => {
-  it("only emails people with a MITOC Trips account, without saying so", async () => {
+  it("only emails people in the gear DB, without saying so", async () => {
     const visitor = new Client(h.app);
     const before = h.outbox.length;
     expect((await visitor.call("POST", "/api/auth/link", { email: "stranger@example.com" })).status).toBe(204);
-    // "robin@example.com" is a substring of this one's address, which the trips search also returns.
+    // "robin@example.com" is a substring of this one's address, which the search also returns.
     expect((await visitor.call("POST", "/api/auth/link", { email: "robin@example.co" })).status).toBe(204);
     expect(h.outbox.length).toBe(before);
     expect((await visitor.call("POST", "/api/auth/link", { email: "ROBIN@example.com" })).status).toBe(204);
     expect(h.outbox.at(-1)).toMatchObject({ to: "robin@example.com" });
   });
 
-  it("takes the name from MITOC Trips", async () => {
+  it("takes the name from the gear DB", async () => {
     expect((await robin.call("GET", "/api/me")).body).toMatchObject({ name: "Robin Renter", isAdmin: false });
   });
 
@@ -150,8 +150,8 @@ describe("signing in", () => {
     expect(await link("//evil.example")).not.toContain("evil");
   });
 
-  it("lets admins in without a trips token, but nobody else", async () => {
-    await h.admin.call("DELETE", "/api/admin/connections/trips");
+  it("lets admins in without a gear DB token, but nobody else", async () => {
+    await h.admin.call("DELETE", "/api/admin/connections/geardb");
     await expect(h.signIn(ADMIN)).resolves.toBeTruthy();
     const before = h.outbox.length;
     const response = await new Client(h.app).call("POST", "/api/auth/link", { email: "robin@example.com" });
@@ -159,7 +159,7 @@ describe("signing in", () => {
     expect(h.outbox.length).toBe(before);
   });
 
-  it("doesn't reveal who the admins are when trips can't be asked", async () => {
+  it("doesn't reveal who the admins are when the gear DB can't be asked", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const ask = async (email: string) => {
       const { status, body } = await new Client(h.app).call("POST", "/api/auth/link", { email });
@@ -168,7 +168,7 @@ describe("signing in", () => {
     h.upstream.down = true;
     expect(await ask(ADMIN)).toEqual(await ask("stranger@example.com"));
     h.upstream.down = false;
-    await h.admin.call("DELETE", "/api/admin/connections/trips");
+    await h.admin.call("DELETE", "/api/admin/connections/geardb");
     const answer = await ask(ADMIN);
     expect(answer.status).toBe(503);
     expect(answer).toEqual(await ask("stranger@example.com"));
@@ -296,7 +296,7 @@ describe("Turnstile", () => {
 
 describe("changing addresses", () => {
   const me = async (client: Client) => (await client.call("GET", "/api/me")).body;
-  const participant = (email: string) => h.upstream.participants.find((p) => p.email === email)!;
+  const person = (email: string) => h.upstream.people.find((p) => p.email === email)!;
   const linksFor = async (email: string) => {
     const before = h.outbox.length;
     expect((await new Client(h.app).call("POST", "/api/auth/link", { email })).status).toBe(204);
@@ -304,27 +304,34 @@ describe("changing addresses", () => {
   };
 
   it("only accepts the main address", async () => {
-    // Sam's other address is in the gear DB, but isn't the main one on trips.
+    // An alternate address of Sam's.
     expect(await linksFor("sam@personal.example")).toEqual([]);
     expect(await linksFor("sam@example.com")).toEqual(["sam@example.com"]);
   });
 
   it("keeps the account when their main address changes", async () => {
     await submit(robin);
-    participant("robin@example.com").email = "robin@new.example";
+    person("robin@example.com").email = "robin@new.example";
     const again = await h.signIn("robin@new.example");
     expect(await mine(again)).toHaveLength(1);
     expect(await me(robin)).toMatchObject({ email: "robin@new.example" });
   });
 
-  describe("when an address moves to another trips account", () => {
+  describe("when an address moves to another person", () => {
     let mover: Client;
     let id: number;
     beforeEach(async () => {
       id = (await submit(robin)).body.id;
       await approve(id);
-      participant("robin@example.com").email = "robin@new.example";
-      h.upstream.participants.push({ id: 99, name: "Pat Pal", email: "robin@example.com", avatar: "" });
+      person("robin@example.com").email = "robin@new.example";
+      h.upstream.people.push({
+        ...person("sam@example.com"),
+        id: 99,
+        firstName: "Pat",
+        lastName: "Pal",
+        email: "robin@example.com",
+        alternateEmails: [],
+      });
       mover = await h.signIn("robin@example.com");
     });
 
@@ -338,14 +345,10 @@ describe("changing addresses", () => {
       expect(await mine(robin)).toMatchObject([{ id, status: "approved" }]);
     });
 
-    it("doesn't let the new owner rent as the old one", async () => {
-      // The gear DB still has the address on Robin's record.
+    it("lets the new owner rent as themselves", async () => {
       const { id: next } = (await submit(mover, { weekend: "2027-01-23" })).body;
-      const review = (await h.admin.call("GET", `/api/admin/requests/${next}/review`)).body as ReviewDto;
-      expect(review.person).toBeNull();
-      expect(review.personProblem).toContain("different MITOC Trips account");
-      expect((await approve(next)).body.error).toBe("no_person");
-      expect(ours()).toHaveLength(1);
+      expect((await approve(next)).status).toBe(204);
+      expect(h.upstream.approvals.at(-1)!.renter.id).toBe(99);
     });
 
     it("sends news to the old owner's new address", async () => {
@@ -354,25 +357,74 @@ describe("changing addresses", () => {
     });
   });
 
-  it("still delivers decisions when trips is down", async () => {
+  it("still delivers decisions when their address can't be refreshed", async () => {
     const { id } = (await submit(robin)).body;
-    h.upstream.expired.trips = true;
-    expect((await approve(id)).status).toBe(204);
-    expect(h.outbox.at(-1)).toMatchObject({ to: "robin@example.com" });
+    // Approving looks them up by ID once, and refreshing their address does so again.
+    const realFetch = globalThis.fetch;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+      String(url).endsWith("/people/2/") ? new Response("", { status: 500 }) : realFetch(url, init),
+    );
+    await h.admin.call("POST", `/api/admin/requests/${id}/deny`, { revision: 1, message: "Sorry" });
+    vi.restoreAllMocks();
+    expect(h.outbox.at(-1)).toMatchObject({ to: "robin@example.com", subject: expect.stringContaining("denied") });
   });
 
-  it("keeps admins' accounts when their main address changes", async () => {
-    participant(ADMIN).email = "avery@new.example";
-    for (const email of ["avery@new.example", ADMIN]) {
-      expect(await me(await h.signIn(email))).toMatchObject({ name: "Avery Admin", isAdmin: true });
-    }
+  it("only makes somebody an admin if the link went to an admin address", async () => {
+    person(ADMIN).email = "avery@new.example";
+    expect(await me(await h.signIn(ADMIN))).toMatchObject({ name: "Avery Admin", isAdmin: true });
+    expect(await me(await h.signIn("avery@new.example"))).toMatchObject({ name: "Avery Admin", isAdmin: false });
   });
 
-  it("moves admin rights along with an admin address", async () => {
-    participant(ADMIN).email = "avery@new.example";
-    participant("robin@example.com").email = ADMIN;
+  it("doesn't make somebody an admin for having an admin's address on their record", async () => {
+    person(ADMIN).email = "avery@new.example";
+    person("robin@example.com").email = ADMIN;
+    // Whoever has the admin's inbox signs in, which ties the address to Robin's record.
     expect(await me(await h.signIn(ADMIN))).toMatchObject({ name: "Robin Renter", isAdmin: true });
-    expect((await h.admin.call("GET", "/api/admin/requests")).status).toBe(403);
+    expect((await robin.call("GET", "/api/admin/requests")).status).toBe(403);
+    person(ADMIN).email = "robin@example.com";
+    expect(await me(await h.signIn("robin@example.com"))).toMatchObject({ isAdmin: false });
+  });
+});
+
+describe("people from when MITOC Trips was used to sign in", () => {
+  const weekend = "2027-01-23";
+  let id: number;
+  /** Robin made a request, but had this address and was never tied to a gear DB record. */
+  const before = async (email: string) => {
+    id = (await submit(robin, { weekend })).body.id;
+    h.db.prepare("UPDATE users SET geardb_person_id = NULL, email = ? WHERE email = 'robin@example.com'").run(email);
+    h.db.prepare("DELETE FROM sessions WHERE email = 'robin@example.com'").run();
+  };
+
+  it("get their requests back by signing in with the same address", async () => {
+    await before("robin@example.com");
+    expect(await mine(await h.signIn("robin@example.com"))).toMatchObject([{ id }]);
+  });
+
+  it("are found by an alternate address, whether or not they've signed in again", async () => {
+    await before("max.old@example.com");
+    await h.app.maintain();
+    expect(await mine(await h.signIn("max@example.com"))).toMatchObject([{ id }]);
+
+    h.db
+      .prepare("UPDATE users SET geardb_person_id = NULL, email = 'max.old@example.com' WHERE name = 'Max Mismatch'")
+      .run();
+    const max = await h.signIn("max@example.com");
+    expect(await mine(max)).toEqual([]);
+    await h.app.maintain();
+    expect(await mine(max)).toMatchObject([{ id }]);
+  });
+
+  it("can be picked by an admin otherwise, unless that person has an account of their own", async () => {
+    await before("gone@example.com");
+    expect((await approve(id)).body.error).toBe("no_person");
+    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
+    expect(review).toMatchObject({ person: null, candidates: [{ id: 2, name: "Robin Renter" }] });
+    await h.signIn("sam@example.com");
+    expect((await approve(id, { personId: 3 })).body.error).toBe("other_account");
+    expect(ours()).toEqual([]);
+    expect((await approve(id, { personId: 2 })).status).toBe(204);
   });
 });
 
@@ -381,32 +433,29 @@ describe("connections", () => {
     const bad = await h.admin.call("PUT", "/api/admin/connections/geardb", { token: "wrong" });
     expect(bad).toMatchObject({ status: 400, body: { error: "bad_token" } });
     const { body } = await h.admin.call("GET", "/api/admin/connections");
-    expect(body).toMatchObject([
-      { service: "trips", ok: true },
-      { service: "geardb", ok: true, account: "Avery Admin" },
-    ]);
+    expect(body).toMatchObject([{ service: "geardb", ok: true, account: "Avery Admin" }]);
     expect(JSON.stringify(body)).not.toContain("fake-");
   });
 
   it("tells the admins once when a token expires", async () => {
-    h.upstream.expired.geardb = true;
+    h.upstream.expired = true;
     await h.app.maintain();
     await h.app.maintain();
     const alerts = h.outbox.filter((e) => e.subject.includes("lost its connection"));
     expect(alerts.map((e) => e.to)).toEqual([ADMIN, "second@example.com"]);
-    expect((await h.admin.call("GET", "/api/admin/connections")).body[1]).toMatchObject({ ok: false });
+    expect((await h.admin.call("GET", "/api/admin/connections")).body[0]).toMatchObject({ ok: false });
   });
 
   it("doesn't blame the token when the site is down", async () => {
     h.upstream.down = true;
     await h.app.maintain();
-    expect((await h.admin.call("GET", "/api/admin/connections")).body[1]).toMatchObject({ ok: true });
+    expect((await h.admin.call("GET", "/api/admin/connections")).body[0]).toMatchObject({ ok: true });
   });
 
   it("is for admins only", async () => {
     for (const path of ["connections", "requests", "gear-report"])
       expect((await robin.call("GET", `/api/admin/${path}`)).status).toBe(403);
-    expect((await robin.call("PUT", "/api/admin/connections/trips", { token: "x" })).status).toBe(403);
+    expect((await robin.call("PUT", "/api/admin/connections/geardb", { token: "x" })).status).toBe(403);
   });
 });
 
@@ -734,23 +783,9 @@ describe("deciding", () => {
     expect(ours()).toEqual([["AS-20-08", "AB-21-08"]]);
   });
 
-  it("matches alternate emails, and lets an admin pick the person otherwise", async () => {
-    const sam = await h.signIn("sam@example.com");
-    expect((await approve((await submit(sam)).body.id)).status).toBe(204);
-    expect(h.upstream.approvals.at(-1)!.renter.id).toBe(3);
-
-    const max = await h.signIn("max@example.com");
-    const { id } = (await submit(max, { weekend: "2027-01-23" })).body;
-    expect((await approve(id)).body.error).toBe("no_person");
-    const review = (await h.admin.call("GET", `/api/admin/requests/${id}/review`)).body as ReviewDto;
-    expect(review).toMatchObject({ person: null, candidates: [{ id: 4, name: "Max Mismatch" }] });
-    expect((await approve(id, { personId: 4 })).status).toBe(204);
-    expect(h.upstream.approvals.at(-1)!.renter.id).toBe(4);
-  });
-
   it("stays undecided when the gear DB fails", async () => {
     const { id } = (await submit(robin)).body;
-    h.upstream.expired.geardb = true;
+    h.upstream.expired = true;
     expect((await approve(id)).status).toBe(503);
     expect((await mine(robin))[0]).toMatchObject({ status: "requested" });
   });
@@ -833,15 +868,6 @@ describe("one set of gear per person", () => {
     inGeardb(["TN-19-01"], "2027-01-05", "2027-01-12");
     inGeardb(["AS-20-05", "AB-21-01"], "2026-12-29", "2027-01-07");
     expect((await approve(id)).status).toBe(204);
-  });
-
-  it("holds across two trips accounts that are the same person", async () => {
-    const { id } = (await submit(robin)).body;
-    await approve(id);
-    const max = await h.signIn("max@example.com");
-    const { id: second } = (await submit(max)).body;
-    const result = await approve(second, { ski: "AS-20-04", boots: "AB-21-10", personId: 2 });
-    expect(result.body.error).toBe("one_per_person");
   });
 });
 

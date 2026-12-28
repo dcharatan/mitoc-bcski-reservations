@@ -193,14 +193,11 @@ ${footer ? `<p style="margin:0 0 16px;font-size:14px;color:#666">${escape(footer
   }
 
   connectionLost(admins: readonly AdminContact[], service: ServiceName): void {
-    const [site, effect] =
-      service === "trips"
-        ? ["MITOC Trips", "Until it's renewed, nobody except admins can sign in."]
-        : ["the gear database", "Until it's renewed, gear can't be browsed, reserved or approved."];
+    const site: Record<ServiceName, string> = { geardb: "the gear database" };
     for (const admin of admins) {
       this.#send(admin, {
-        subject: `Ski reservations lost its connection to ${site}`,
-        intro: `The token for ${site} has stopped working, probably because it expired. ${effect}`,
+        subject: `Ski reservations lost its connection to ${site[service]}`,
+        intro: `The token for ${site[service]} has stopped working, probably because it expired. Until it's renewed, nobody except admins can sign in, and gear can't be browsed, reserved or approved.`,
         button: { label: "Renew it", url: `${this.#appUrl}/admin/connections` },
         scope: "admin",
       });

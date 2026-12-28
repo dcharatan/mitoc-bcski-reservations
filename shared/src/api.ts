@@ -111,7 +111,7 @@ export interface ApproveInput {
   personId: number | null;
 }
 
-export type ServiceName = "trips" | "geardb";
+export type ServiceName = "geardb";
 
 export interface ConnectionDto {
   service: ServiceName;

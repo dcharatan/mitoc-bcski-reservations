@@ -68,8 +68,7 @@ export function AdminPage() {
       </div>
       {broken.length > 0 && (
         <Notice kind="error">
-          {broken.map((c) => (c.service === "trips" ? "MITOC Trips" : "The gear database")).join(" and ")}{" "}
-          {broken.length > 1 ? "aren't" : "isn't"} connected. <Link to="/admin/connections">Fix this</Link>
+          The gear database isn't connected. <Link to="/admin/connections">Fix this</Link>
         </Notice>
       )}
       <SeasonCalendar

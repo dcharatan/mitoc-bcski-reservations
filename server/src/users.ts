@@ -1,10 +1,9 @@
 import type { ProfileInput, SettingsDto } from "@bcski/shared";
 import type { Db } from "./db.ts";
-import type { Participant } from "./upstream/trips.ts";
+import type { FoundPerson } from "./upstream/geardb.ts";
 
 interface UserRow {
   id: number;
-  trips_id: number | null;
   email: string;
   name: string;
   notify_requests: number;
@@ -17,14 +16,15 @@ interface UserRow {
 
 export interface User {
   id: number;
-  /** Their ID on MITOC Trips, which is what identifies them. Null for admins who haven't been looked up yet. */
-  tripsId: number | null;
-  /** The main address on their trips account, when we last looked. */
+  /** The main address on their gear DB record, when we last looked. */
   email: string;
   name: string;
-  isAdmin: boolean;
   settings: SettingsDto;
   savedProfile: ProfileInput | null;
+  /**
+   * Their gear DB record, which is what identifies them. Null for admins who haven't been looked up yet, and for people
+   * from when MITOC Trips was used to sign in.
+   */
   geardbPersonId: number | null;
   /** When their frequent flyer checks run out, as of `checksSeenAt`. */
   checksExpire: string | null;
@@ -37,12 +37,10 @@ export interface AdminContact {
   email: string;
 }
 
-const toUser = (row: UserRow, isAdmin: boolean): User => ({
+const toUser = (row: UserRow): User => ({
   id: row.id,
-  tripsId: row.trips_id,
   email: row.email,
   name: row.name,
-  isAdmin,
   settings: { notifyRequests: row.notify_requests === 1, notifyAdmin: row.notify_admin === 1 },
   savedProfile: row.saved_profile ? (JSON.parse(row.saved_profile) as ProfileInput) : null,
   geardbPersonId: row.geardb_person_id,
@@ -66,14 +64,9 @@ export class Users {
     return this.#adminEmails.includes(email);
   }
 
-  #find(column: "id" | "trips_id", value: number): User | null {
+  #find(column: "id" | "geardb_person_id", value: number): User | null {
     const row = this.#db.prepare<[number], UserRow>(`SELECT * FROM users WHERE ${column} = ?`).get(value);
-    return row
-      ? toUser(
-          row,
-          this.#adminEmails.some((email) => this.#adminId(email) === row.id),
-        )
-      : null;
+    return row ? toUser(row) : null;
   }
 
   #adminId(email: string): number | undefined {
@@ -105,16 +98,49 @@ export class Users {
       .run(email, userId);
   }
 
-  /** Find or create the user for a trips account, and bring their name and address up to date. */
-  save({ id: tripsId, name, email: rawEmail }: Participant): User {
-    const email = rawEmail.toLowerCase();
+  /** Somebody we don't have a gear DB record for yet. */
+  #unlinked(email: string): number | undefined {
+    return this.#db
+      .prepare("SELECT id FROM users WHERE email = ? AND geardb_person_id IS NULL ORDER BY id DESC LIMIT 1")
+      .pluck()
+      .get(email) as number | undefined;
+  }
+
+  /** Find or create the user for a gear DB record, and bring their name and address up to date. */
+  save(person: FoundPerson & { email: string }): User {
+    const email = person.email.toLowerCase();
+    const name = `${person.firstName} ${person.lastName}`;
     return this.#db.transaction(() => {
-      const admin = this.isAdminEmail(email) ? this.byAdminEmail(email) : null;
-      const id =
-        this.#find("trips_id", tripsId)?.id ?? (admin?.tripsId === null ? admin.id : this.#insert(email, name));
+      const id = this.#find("geardb_person_id", person.id)?.id ?? this.#unlinked(email) ?? this.#insert(email, name);
       if (this.isAdminEmail(email)) this.#linkAdmin(email, id);
-      this.#db.prepare("UPDATE users SET trips_id = ?, email = ?, name = ? WHERE id = ?").run(tripsId, email, name, id);
+      this.#db
+        .prepare("UPDATE users SET geardb_person_id = ?, email = ?, name = ? WHERE id = ?")
+        .run(person.id, email, name, id);
       return this.byId(id)!;
+    })();
+  }
+
+  /** People who have requests from when MITOC Trips was used to sign in, but no gear DB record yet. */
+  unlinkedWithRequests(): User[] {
+    return this.#db
+      .prepare<[], UserRow>(
+        "SELECT * FROM users WHERE geardb_person_id IS NULL AND id IN (SELECT user_id FROM requests)",
+      )
+      .all()
+      .map(toUser);
+  }
+
+  /** Tie such a user to a gear DB record. If somebody has signed in with that already, they get the requests. */
+  adopt(id: number, personId: number): void {
+    this.#db.transaction(() => {
+      const owner = this.#find("geardb_person_id", personId);
+      if (!owner) return this.linkGeardbPerson(id, personId);
+      this.#db.prepare("UPDATE requests SET user_id = ? WHERE user_id = ?").run(owner.id, id);
+      this.#db
+        .prepare(
+          "UPDATE users SET saved_profile = coalesce(saved_profile, (SELECT saved_profile FROM users WHERE id = ?)) WHERE id = ?",
+        )
+        .run(id, owner.id);
     })();
   }
 

@@ -6,16 +6,11 @@ import { ErrorNotice, Field, Loading, Notice } from "../components/ui.tsx";
 import { api, queryClient, useConnections, useGearReport } from "../lib/api.ts";
 
 const SITES: Record<ServiceName, { name: string; url: string; purpose: string; needs: string }> = {
-  trips: {
-    name: "MITOC Trips",
-    url: "https://mitoc-trips.mit.edu",
-    purpose: "Checks who may sign in, and looks up their names.",
-    needs: "You need to be a trip leader there.",
-  },
   geardb: {
     name: "Gear database",
     url: "https://mitoc-gear.mit.edu",
-    purpose: "Lists gear and records approvals. Approvals will be in the name of whoever's token this is.",
+    purpose:
+      "Checks who may sign in, lists gear and records approvals. Approvals will be in the name of whoever's token this is.",
     needs: "You need to be able to approve restricted gear there.",
   },
 };
@@ -30,9 +25,9 @@ export function ConnectionsPage() {
       </p>
       <h1>Connections</h1>
       <p>
-        This site reads and writes the two MITOC sites below using an admin's session token. Tokens are stored
-        encrypted, are never shown again, and stop working after about two weeks or when you sign out over there. You'll
-        get an email when one needs renewing.
+        This site reads and writes the gear database using an admin's session token. It's stored encrypted, is never
+        shown again, and stops working when it expires or when you sign out over there. You'll get an email when it
+        needs renewing.
       </p>
       <ErrorNotice error={connections.error} />
       {connections.isPending && <Loading />}

@@ -43,12 +43,12 @@ export function LoginPage() {
         <h1>Check your email</h1>
         <Photo src={photo} />
         <p>
-          If <strong>{email.trim()}</strong> is the primary email on a mitoc-trips account, a sign-in link is on its
+          If <strong>{email.trim()}</strong> is your primary email in mitoc-gear, a sign-in link is on its
           way. <strong>Note that it usually takes a minute or two for this link to arrive.</strong>
         </p>
         <p className="muted">
-          Nothing after a few minutes? Check your spam folder, and check which email is the primary one on your{" "}
-          <a href="https://mitoc-trips.mit.edu/">mitoc-trips</a> account.
+          Nothing after a few minutes? Check your spam folder, and check which email is your primary one in{" "}
+          <a href="https://mitoc-gear.mit.edu/">mitoc-gear</a>. It may differ from the one on mitoc-trips.
         </p>
         <button type="button" onClick={() => send.reset()}>
           Use a different address
@@ -66,7 +66,7 @@ export function LoginPage() {
       <h1>MITOC Backcountry Ski Rentals</h1>
       <Photo src={photo} />
       <p>
-        To sign in, enter the primary email associated with your mitoc-trips account. We will email a sign-in link.
+        To sign in, enter your primary email in mitoc-gear, MITOC's gear database. We will email a sign-in link.
       </p>
       <div className="field input-with-button">
         <input

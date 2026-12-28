@@ -12,7 +12,7 @@ export interface UpstreamRequest {
   body?: string;
 }
 
-/** Fetch without following redirects: both sites answer an expired session with a redirect or a 403. */
+/** Fetch without following redirects: the gear DB answers an expired session with a redirect or a 403. */
 export async function request({
   service,
   url,

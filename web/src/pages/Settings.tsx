@@ -32,7 +32,7 @@ export function SettingsPage() {
       <h2>Account</h2>
       <p>
         Signed in as {user.name} ({user.email}). Your name and address come from{" "}
-        <a href="https://mitoc-trips.mit.edu/">MITOC Trips</a>.
+        <a href="https://mitoc-gear.mit.edu/">MITOC's gear database</a>.
       </p>
       <button type="button" onClick={() => logout.mutate()}>
         Sign out

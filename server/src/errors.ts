@@ -26,9 +26,9 @@ export class RejectedError extends AppError {
   }
 }
 
-const SITE: Record<ServiceName, string> = { trips: "MITOC Trips", geardb: "the gear database" };
+const SITE: Record<ServiceName, string> = { geardb: "the gear database" };
 
-/** Talking to the trips site or the gear DB went wrong. */
+/** Talking to the gear DB went wrong. */
 export class UpstreamError extends AppError {
   readonly service: ServiceName;
   /** The stored token is missing, expired or lacks permission: an admin has to replace it. */

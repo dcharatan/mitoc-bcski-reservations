@@ -21,7 +21,7 @@ npm run typecheck
 `npm run dev` talks to fake versions of MITOC Trips and the gear database (`server/src/dev/fakeUpstream.ts`), never to
 the real ones, because there is no test copy of those. Emails are printed to the console.
 
-To get started, sign in as `charatan@mit.edu`, then enter `fake-trips-session` and `fake-geardb-session` under Admin ›
+To get started, sign in as `charatan@mit.edu`, then enter `fake-geardb-session` under Admin ›
 Connections. After that you can also sign in as `robin@example.com`, `sam@example.com` or `max@example.com`. The fakes
 forget everything when restarted; delete `data/dev.db` to match.
 
@@ -72,7 +72,7 @@ Then, the first time and for every update:
 npm run deploy
 ```
 
-Afterwards sign in as an admin (admins can always sign in) and connect both sites under Admin › Connections.
+Afterwards sign in as an admin (admins can always sign in) and connect the gear database under Admin › Connections.
 
 The back end is a single [Durable Object](https://developers.cloudflare.com/durable-objects/), which includes the SQLite
 database. Cloudflare can restore it to any moment in the last 30 days. Logs are in the dashboard under the Worker's
@@ -124,14 +124,14 @@ hostname to it, and set `TURNSTILE_SITE_KEY` (in `wrangler.jsonc` or `.env`) and
 confirm something. To try it locally, use Cloudflare's
 [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/).
 
-### Site tokens
+### Gear database token
 
-Neither site offers personal API keys, so the server borrows an admin's browser session: the `sessionid` cookie. Tokens
-are encrypted with `APP_SECRET` and never sent back to the browser. MITOC Trips sessions last about two weeks. The
-server checks both tokens every 30 minutes and emails the admins when one stops working.
+The gear database doesn't offer personal API keys, so the server borrows an admin's browser session: the `sessionid`
+cookie. It's encrypted with `APP_SECRET` and never sent back to the browser. The server checks it every 30 minutes and
+emails the admins when it stops working. Until it's renewed, only admins can sign in.
 
-- **MITOC Trips** must be from a trip leader's account. Without it, only admins can sign in.
-- **Gear database** must be from an account that can approve restricted gear. Approvals will carry that person's name.
+It must be from an account that can approve restricted gear. Approvals will carry that person's name.
+[docs/api-access.md](docs/api-access.md) lists the endpoints that are used.
 
 ## How reservations work
 
@@ -140,10 +140,10 @@ server checks both tokens every 30 minutes and emails the admins when one stops 
 - Winter School weekends are labelled in the request form. Update `WINTER_SCHOOL` in the same file every year.
 - Each member can rent [one set of gear at a time](https://mitoc.mit.edu/rentals), for themselves or for somebody else.
   Approving also checks for approvals made directly in the gear database.
-- People are identified by their MITOC Trips ID, and by their gear database ID from their first approval on. If an email
-  address moves to another account, reservations stay with the person who made them.
-- People sign in with the primary email on their MITOC Trips account; trips can't be searched by other addresses. The
-  addresses in `ADMIN_EMAILS` should be primary emails too.
+- People sign in with their primary email in the gear database, and are identified by their ID there. If an email address
+  moves to another person, reservations stay with the person who made them.
+- To be an admin, somebody has to sign in with a link that was sent to an address in `ADMIN_EMAILS`. Those should be
+  primary emails in the gear database too.
 - Skins are matched to skis by "For AS-XX-XX." in the skins' specification, and approved along with them. Admin ›
   Connections lists skis that don't have any.
 - Once gear is approved, renters whose frequent flyer checks don't outlast the rental are told, on the site and in the

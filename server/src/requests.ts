@@ -31,7 +31,6 @@ import type { Inventory, Snapshot } from "./inventory.ts";
 import { summarize } from "./gear.ts";
 import { assignedRows, type Emails } from "./mail/emails.ts";
 import type { GeardbClient, GeardbPerson } from "./upstream/geardb.ts";
-import type { TripsClient } from "./upstream/trips.ts";
 import type { User, Users } from "./users.ts";
 
 interface RequestRow {
@@ -102,7 +101,6 @@ export class Requests {
   readonly #db: Db;
   readonly #users: Users;
   readonly #inventory: Inventory;
-  readonly #trips: TripsClient;
   readonly #geardb: GeardbClient;
   readonly #emails: Emails;
   readonly #appUrl: string;
@@ -113,7 +111,6 @@ export class Requests {
     db: Db;
     users: Users;
     inventory: Inventory;
-    trips: TripsClient;
     geardb: GeardbClient;
     emails: Emails;
     appUrl: string;
@@ -122,7 +119,6 @@ export class Requests {
     this.#db = deps.db;
     this.#users = deps.users;
     this.#inventory = deps.inventory;
-    this.#trips = deps.trips;
     this.#geardb = deps.geardb;
     this.#emails = deps.emails;
     this.#appUrl = deps.appUrl;
@@ -593,7 +589,7 @@ export class Requests {
     return withSkins(skins.ids);
   }
 
-  /** The requester's gear DB record: the one they were approved under before, or else the one with their address. */
+  /** The requester's gear DB record. People from when MITOC Trips was used to sign in may only have an address. */
   async #findPerson(user: User): Promise<{ person: GeardbPerson; problem: null } | { person: null; problem: string }> {
     const linked = user.geardbPersonId !== null && (await this.#geardb.person(user.geardbPersonId));
     if (linked) return { person: linked, problem: null };
@@ -603,11 +599,11 @@ export class Requests {
     if (matches.length > 1) {
       return { person: null, problem: `Several people in the gear database have the email address ${user.email}.` };
     }
-    // The address has probably moved from one trips account to another. Don't let the approvals move with it.
+    // That may not be the same person any more.
     if (this.#users.isSomeoneElse(match.id, user.id)) {
       return {
         person: null,
-        problem: `${user.email} leads to ${fullName(match)} in the gear database, who has rented here from a different MITOC Trips account.`,
+        problem: `${user.email} leads to ${fullName(match)} in the gear database, who has another account here.`,
       };
     }
     return { person: match, problem: null };
@@ -617,6 +613,12 @@ export class Requests {
     if (personId !== null) {
       const person = await this.#geardb.person(personId);
       if (!person) throw conflict("no_person", "That person is no longer in the gear database.");
+      if (this.#users.isSomeoneElse(person.id, requester.id)) {
+        throw conflict(
+          "other_account",
+          `${fullName(person)} has another account here. Deny this request, and ask them to make it again after signing in with ${person.email ?? "the address on their gear database record"}.`,
+        );
+      }
       return person;
     }
     const { person, problem } = await this.#findPerson(requester);
@@ -676,9 +678,11 @@ export class Requests {
   async #notifyRenter(id: number, message: string | null, snapshot: Snapshot | null): Promise<void> {
     const row = this.#row(id);
     // Their address may have changed since they last signed in, and may even be somebody else's by now.
-    const { tripsId } = this.#users.byId(row.user_id)!;
-    if (tripsId !== null) {
-      const refresh = this.#trips.findById(tripsId).then((participant) => participant && this.#users.save(participant));
+    const { geardbPersonId } = this.#users.byId(row.user_id)!;
+    if (geardbPersonId !== null) {
+      const refresh = this.#geardb.person(geardbPersonId).then((person) => {
+        if (person?.email) this.#users.save({ ...person, email: person.email });
+      });
       await tryTo(`refresh the address of user ${row.user_id}`, refresh);
     }
     const dto = this.#toDtos([row])[0]!;

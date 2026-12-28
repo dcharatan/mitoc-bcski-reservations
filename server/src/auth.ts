@@ -6,7 +6,7 @@ import { randomToken, sha256 } from "./crypto.ts";
 import type { Db } from "./db.ts";
 import { AppError, UpstreamError } from "./errors.ts";
 import type { Emails } from "./mail/emails.ts";
-import type { TripsClient } from "./upstream/trips.ts";
+import type { GeardbClient } from "./upstream/geardb.ts";
 import type { User, Users } from "./users.ts";
 
 const COOKIE = "session";
@@ -17,10 +17,15 @@ const MAX_LINKS_PER_HOUR = 5;
 const fromNow = (ms: number) => new Date(Date.now() + ms).toISOString();
 const DAY_MS = 86_400_000;
 
+/** `isAdmin` depends on how they signed in: it takes a link that was sent to an address in ADMIN_EMAILS. */
+export interface SignedInUser extends User {
+  isAdmin: boolean;
+}
+
 export class Auth {
   readonly #db: Db;
   readonly #users: Users;
-  readonly #trips: TripsClient;
+  readonly #geardb: GeardbClient;
   readonly #emails: Emails;
   readonly #connections: Connections;
   readonly #config: Config;
@@ -28,22 +33,22 @@ export class Auth {
   constructor(deps: {
     db: Db;
     users: Users;
-    trips: TripsClient;
+    geardb: GeardbClient;
     emails: Emails;
     connections: Connections;
     config: Config;
   }) {
     this.#db = deps.db;
     this.#users = deps.users;
-    this.#trips = deps.trips;
+    this.#geardb = deps.geardb;
     this.#emails = deps.emails;
     this.#connections = deps.connections;
     this.#config = deps.config;
   }
 
   /**
-   * Email a sign-in link to this address if it's the main one on a MITOC Trips account.
-   * The caller must not reveal whether it was. If trips can't be asked, this fails for everybody, including the admins
+   * Email a sign-in link to this address if it's the main one on a gear DB record.
+   * The caller must not reveal whether it was. If the gear DB can't be asked, this fails for everybody, including the admins
    * who do get a link, so that the answer doesn't give away who they are.
    */
   async sendLink(email: string, next: string | null, siteUrl: string): Promise<void> {
@@ -54,7 +59,7 @@ export class Auth {
       throw new AppError(
         failure.status,
         failure.code,
-        `${failure.needsToken ? "This site isn't connected to MITOC Trips" : "Couldn't reach MITOC Trips"}, so only admins can sign in right now. If this is an admin's address, a sign-in link is on its way.`,
+        `${failure.needsToken ? "This site isn't connected to the gear database" : "Couldn't reach the gear database"}, so only admins can sign in right now. If this is an admin's address, a sign-in link is on its way.`,
       );
     }
     if (failure) throw failure;
@@ -69,18 +74,18 @@ export class Auth {
 
     const token = randomToken();
     this.#db
-      .prepare("INSERT INTO login_tokens (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
-      .run(sha256(token), user.id, new Date().toISOString(), fromNow(LINK_MINUTES * 60_000));
+      .prepare("INSERT INTO login_tokens (token_hash, user_id, email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .run(sha256(token), user.id, email, new Date().toISOString(), fromNow(LINK_MINUTES * 60_000));
     this.#emails.login({ id: user.id, email }, token, next, siteUrl);
   }
 
-  /** Admins are found even if trips fails: they have to be able to get in to renew the token that this depends on. */
+  /** Admins are found even if this fails: they have to be able to get in to renew the token that it depends on. */
   async #lookUp(email: string): Promise<{ user: User | null; failure: unknown }> {
     let failure: unknown = null;
     try {
-      const participant = await this.#trips.findByEmail(email);
-      this.#connections.markWorking("trips");
-      if (participant) return { user: this.#users.save(participant), failure };
+      const person = await this.#geardb.personByMainEmail(email);
+      this.#connections.markWorking("geardb");
+      if (person) return { user: this.#users.save({ ...person, email }), failure };
     } catch (error) {
       this.#connections.noteFailure(error);
       failure = error;
@@ -88,10 +93,24 @@ export class Auth {
     return { user: this.#users.isAdminEmail(email) ? this.#users.byAdminEmail(email) : null, failure };
   }
 
-  /** Match admins to their trips accounts. They may have signed in before that was possible. */
+  /** Match admins to their gear DB records. They may have signed in before that was possible. */
   async identifyAdmins(): Promise<void> {
-    for (const email of this.#config.ADMIN_EMAILS) {
-      await this.#lookUp(email);
+    for (const email of this.#config.ADMIN_EMAILS) await this.#lookUp(email);
+  }
+
+  /**
+   * Find the gear DB records of people who made requests when MITOC Trips was used to sign in. Their address there may
+   * be an alternate one here, so they wouldn't be recognized by signing in.
+   */
+  async linkOldUsers(): Promise<void> {
+    for (const user of this.#users.unlinkedWithRequests()) {
+      try {
+        const matches = await this.#geardb.peopleWithEmail(user.email);
+        if (matches.length === 1) this.#users.adopt(user.id, matches[0]!.id);
+      } catch (error) {
+        this.#connections.noteFailure(error);
+        console.warn(`Couldn't look for the gear DB record of user ${user.id}; will retry.`, String(error));
+      }
     }
   }
 
@@ -100,19 +119,18 @@ export class Auth {
    * up a link that only worked once.
    */
   signIn(token: string, c: Context): void {
-    const userId = this.#db
-      .prepare<[string, string], number>(
-        "SELECT user_id FROM login_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+    const link = this.#db
+      .prepare<[string, string], { user_id: number; email: string }>(
+        "SELECT user_id, email FROM login_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
       )
-      .pluck()
-      .get(sha256(token), new Date().toISOString()) as number | undefined;
-    if (userId === undefined) {
+      .get(sha256(token), new Date().toISOString());
+    if (!link) {
       throw new AppError(400, "bad_link", "This link has expired. Please ask for a new one.");
     }
     const session = randomToken();
     this.#db
-      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
-      .run(sha256(session), userId, fromNow(SESSION_DAYS * DAY_MS));
+      .prepare("INSERT INTO sessions (token_hash, user_id, email, expires_at) VALUES (?, ?, ?, ?)")
+      .run(sha256(session), link.user_id, link.email, fromNow(SESSION_DAYS * DAY_MS));
     setCookie(c, COOKIE, session, {
       path: "/",
       httpOnly: true,
@@ -137,20 +155,22 @@ export class Auth {
     deleteCookie(c, COOKIE, { path: "/" });
   }
 
-  user(c: Context): User {
+  user(c: Context): SignedInUser {
     const token = getCookie(c, COOKIE);
-    const userId =
+    const session =
       token &&
-      (this.#db
-        .prepare<[string, string], number>("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
-        .pluck()
-        .get(sha256(token), new Date().toISOString()) as number | undefined);
-    const user = userId ? this.#users.byId(userId) : null;
-    if (!user) throw new AppError(401, "signed_out", "Please sign in.");
-    return user;
+      this.#db
+        .prepare<[string, string], { user_id: number; email: string }>(
+          "SELECT user_id, email FROM sessions WHERE token_hash = ? AND expires_at > ?",
+        )
+        .get(sha256(token), new Date().toISOString());
+    const user = session ? this.#users.byId(session.user_id) : null;
+    if (!session || !user) throw new AppError(401, "signed_out", "Please sign in.");
+    // Gear DB addresses can be edited by others, so having an admin's address on one's record isn't enough.
+    return { ...user, isAdmin: this.#users.isAdminEmail(session.email) };
   }
 
-  admin(c: Context): User {
+  admin(c: Context): SignedInUser {
     const user = this.user(c);
     if (!user.isAdmin) throw new AppError(403, "forbidden", "Only admins can do that.");
     return user;

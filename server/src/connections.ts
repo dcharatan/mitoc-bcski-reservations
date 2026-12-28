@@ -3,7 +3,6 @@ import { decrypt, encrypt } from "./crypto.ts";
 import type { Db } from "./db.ts";
 import { AppError, UpstreamError } from "./errors.ts";
 import type { GeardbClient } from "./upstream/geardb.ts";
-import type { TripsClient } from "./upstream/trips.ts";
 
 interface CredentialRow {
   service: ServiceName;
@@ -15,9 +14,9 @@ interface CredentialRow {
   error: string | null;
 }
 
-export const SERVICES: readonly ServiceName[] = ["trips", "geardb"];
+export const SERVICES: readonly ServiceName[] = ["geardb"];
 
-/** The admin-provided session tokens for the two MITOC sites, and whether they still work. */
+/** The admin-provided session token for the gear DB, and whether it still works. */
 export class Connections {
   readonly #db: Db;
   readonly #secret: string;
@@ -91,26 +90,10 @@ export class Connections {
   }
 }
 
-/** Check a token with the site it's for before storing it. Returns the account it belongs to, if known. */
-export async function testToken(
-  service: ServiceName,
-  token: string,
-  clients: { trips: TripsClient; geardb: GeardbClient },
-): Promise<string | null> {
+/** Check a token with the gear DB before storing it. Returns the name of the account it belongs to. */
+export async function testToken(token: string, geardb: GeardbClient): Promise<string> {
   const rejected = (message: string) => new AppError(400, "bad_token", message);
-  if (service === "trips") {
-    try {
-      // An address nobody has: we only care whether we're allowed to ask.
-      await clients.trips.findByEmail("nobody@example.invalid", token);
-      return null;
-    } catch (error) {
-      if (error instanceof UpstreamError && error.needsToken) {
-        throw rejected("MITOC Trips didn't accept this token. It must come from a signed-in trip leader's account.");
-      }
-      throw error;
-    }
-  }
-  const account = await clients.geardb.whoAmI(token);
+  const account = await geardb.whoAmI(token);
   if (!account) throw rejected("The gear database didn't accept this token. Are you signed in there?");
   if (!account.canApprove) {
     throw rejected(`${account.name}'s account can't approve restricted gear, so it can't be used here.`);
