@@ -15,7 +15,8 @@ export type Equipment = "ski" | "splitboard";
 export type Gender = "M" | "F" | "X";
 export type ForWhom = "self" | "other";
 export type Period = "weekend" | "range";
-export type RequestStatus = "requested" | "info_required" | "approved" | "denied" | "cancelled";
+export const REQUEST_STATUSES = ["requested", "info_required", "approved", "denied", "cancelled"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
 export const STATUS_LABEL: Record<RequestStatus, string> = {
   requested: "Requested",

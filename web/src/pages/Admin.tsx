@@ -3,8 +3,10 @@ import {
   formatDate,
   formatRange,
   formatSize,
+  REQUEST_STATUSES,
   STATUS_LABEL,
   TEXT_MAX,
+  today,
   type AdminRequestDto,
   type ApproveInput,
   type GearItem,
@@ -18,10 +20,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { SeasonCalendar } from "../components/calendar.tsx";
 import { AssignedList, History, RequestFacts } from "../components/request.tsx";
-import { Check, ErrorNotice, Field, Loading, Notice, StatusBadge } from "../components/ui.tsx";
+import { Check, ConfirmDialog, ErrorNotice, Field, Loading, Notice, StatusBadge } from "../components/ui.tsx";
 import { api, ApiFailure, queryClient, useAllRequests, useConnections, useGear, useReview } from "../lib/api.ts";
-
-const STATUSES: readonly RequestStatus[] = ["requested", "info_required", "approved", "denied", "cancelled"];
 
 export function AdminPage() {
   const requests = useAllRequests();
@@ -89,7 +89,7 @@ export function AdminPage() {
           <label>
             Status
             <select value={status} onChange={(e) => setStatus(e.target.value as RequestStatus | "all")}>
-              {STATUSES.map((s) => (
+              {REQUEST_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {s === "requested" ? "Pending" : STATUS_LABEL[s]} ({count(s)})
                 </option>
@@ -149,6 +149,7 @@ function RequestPanel({ request }: { request: AdminRequestDto }) {
       </details>
       {(undecided || request.status === "denied") && <Decide request={request} gear={items} />}
       {request.status === "approved" && <Revoke request={request} />}
+      <Delete request={request} />
     </div>
   );
 }
@@ -402,6 +403,44 @@ function GearSelect({ label, kind, gear, suggested, free, value, hint, onChange 
         </select>
       )}
     </Field>
+  );
+}
+
+function Delete({ request }: { request: AdminRequestDto }) {
+  const { id, revision, status, details, requester } = request;
+  const [confirming, setConfirming] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api.deleteRequest(id, revision, status),
+    onSuccess: refresh,
+    onError: refreshIfChanged,
+  });
+  const releasesGear = status === "approved" && details.hold.end >= today();
+  return (
+    <div className="actions">
+      <button type="button" className="danger" onClick={() => setConfirming(true)}>
+        Delete this reservation
+      </button>
+      {confirming && (
+        <ConfirmDialog
+          title={`Delete request #${id}?`}
+          confirmLabel={remove.isPending ? "Deleting…" : "Delete"}
+          busy={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate()}
+          onClose={() => {
+            setConfirming(false);
+            remove.reset();
+          }}
+        >
+          <p>
+            Are you sure? This removes {requester.name}'s request for {formatRange(details.trip)} and its history from
+            this site. It can't be undone.
+          </p>
+          {releasesGear && <p>Its approval in the gear database is deleted too, which releases the gear.</p>}
+          <p>The renter won't be told.</p>
+        </ConfirmDialog>
+      )}
+    </div>
   );
 }
 

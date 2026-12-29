@@ -1049,6 +1049,63 @@ describe("edits and decisions", () => {
   });
 });
 
+describe("deleting requests", () => {
+  let id: number;
+  const remove = (status: string, client = h.admin, revision = 1) =>
+    client.call("POST", `/api/admin/requests/${id}/delete`, { revision, status });
+  beforeEach(async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    id = (await submit(robin)).body.id;
+  });
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("removes a request and its history, without telling the renter", async () => {
+    const before = h.outbox.length;
+    expect((await remove("requested")).status).toBe(204);
+    expect(await mine(robin)).toEqual([]);
+    expect(await adminView(id)).toBeUndefined();
+    expect(h.db.prepare("SELECT count(*) FROM request_events").pluck().get()).toBe(0);
+    expect(h.outbox.length).toBe(before);
+    expect((await remove("requested")).status).toBe(404);
+    expect((await submit(robin)).status).toBe(201);
+  });
+
+  it("releases approved gear, unless it has been picked up", async () => {
+    await approve(id);
+    const boots = h.upstream.item("AB-21-08");
+    boots.checkedOutTo = { id: 2, firstName: "Robin", lastName: "Renter" };
+    expect((await remove("approved")).body.error).toBe("picked_up");
+    expect(await mine(robin)).toHaveLength(1);
+    boots.checkedOutTo = null;
+    expect((await remove("approved")).status).toBe(204);
+    expect(ours()).toEqual([]);
+    expect(await mine(robin)).toEqual([]);
+  });
+
+  it("keeps the request if the gear DB can't delete the approval", async () => {
+    await approve(id);
+    h.upstream.failDeletes = true;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await remove("approved")).status).toBe(503);
+    expect(await mine(robin)).toMatchObject([{ status: "approved" }]);
+  });
+
+  it("leaves the gear DB's record of past rentals alone", async () => {
+    await approve(id);
+    h.db.prepare("UPDATE requests SET hold_end = '2026-12-01' WHERE id = ?").run(id);
+    expect((await remove("approved")).status).toBe(204);
+    expect(ours()).toHaveLength(1);
+  });
+
+  it("is for admins, and only for what they've seen", async () => {
+    expect((await remove("requested", robin)).status).toBe(403);
+    await approve(id);
+    expect((await remove("requested")).body.error).toBe("changed");
+    expect((await remove("approved", h.admin, 2)).body.error).toBe("changed");
+    expect(ours()).toHaveLength(1);
+  });
+});
+
 describe("limits per user", () => {
   afterEach(() => void vi.useRealTimers());
 

@@ -1,6 +1,7 @@
 import {
   checkAffirmations,
   holdFor,
+  REQUEST_STATUSES,
   TEXT_MAX,
   today as currentDay,
   type Affirmations,
@@ -347,6 +348,13 @@ export function createApp({ config, db, mailer, clientIp, today = () => currentD
     const admin = auth.admin(c);
     const body = parse(z.object({ revision, message }), await bodyOf(c));
     await requests.deny(admin, idOf(c), body.revision, body.message);
+    return c.body(null, 204);
+  });
+
+  app.post("/api/admin/requests/:id/delete", async (c) => {
+    const admin = auth.admin(c);
+    const body = parse(z.object({ revision, status: z.enum(REQUEST_STATUSES) }), await bodyOf(c));
+    await requests.delete(admin, idOf(c), body.revision, body.status);
     return c.body(null, 204);
   });
 

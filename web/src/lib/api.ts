@@ -13,6 +13,7 @@ import type {
   MeDto,
   RequestDto,
   RequestInput,
+  RequestStatus,
   ReviewDto,
   ServiceName,
   SettingsDto,
@@ -75,6 +76,8 @@ export const api = {
   approve: (id: number, input: ApproveInput) => call<void>("POST", `/admin/requests/${id}/approve`, input),
   deny: (id: number, revision: number, message: string) =>
     call<void>("POST", `/admin/requests/${id}/deny`, { revision, message }),
+  deleteRequest: (id: number, revision: number, status: RequestStatus) =>
+    call<void>("POST", `/admin/requests/${id}/delete`, { revision, status }),
   requestInfo: (id: number, revision: number, message: string) =>
     call<void>("POST", `/admin/requests/${id}/request-info`, { revision, message }),
   saveToken: (service: ServiceName, token: string) =>

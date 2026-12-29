@@ -436,6 +436,28 @@ export class Requests {
     });
   }
 
+  /**
+   * Remove a request and its history for good. If gear is still set aside for it, that's released. The renter isn't told.
+   * `status` is what the admin saw, since deleting an approved request does more than deleting any other.
+   */
+  delete(admin: User, id: number, revision: number, status: RequestStatus): Promise<void> {
+    return this.#exclusively(async () => {
+      const row = this.#reviewedRow(id, revision);
+      if (row.status !== status) {
+        throw conflict("changed", "The status of this request has changed since you opened it. Check it again first.");
+      }
+      // Once it's over, the approval is part of the gear DB's records, so leave it there.
+      if (row.status === "approved" && row.hold_end >= this.#today()) {
+        this.#assertChangeable(row, await this.#inventory.fresh());
+        await this.#geardb.deleteApproval(row.approval_id!);
+        this.#inventory.clear();
+      }
+      // Its history goes with it.
+      this.#db.prepare("DELETE FROM requests WHERE id = ?").run(id);
+      console.log(`Request ${id} (${status}) was deleted by user ${admin.id}.`);
+    });
+  }
+
   approve(admin: User, id: number, input: ApproveInput): Promise<void> {
     return this.#exclusively(async () => {
       const row = this.#reviewedRow(id, input.revision);
