@@ -66,7 +66,7 @@ export function LoginPage() {
       <h1>MITOC Backcountry Ski Rentals</h1>
       <Photo src={photo} />
       <p>
-        To sign in, enter your primary email in mitoc-gear, MITOC's gear database. We will email a sign-in link.
+        To sign in, enter your primary MITOC email. We will email a sign-in link.
       </p>
       <div className="field input-with-button">
         <input
