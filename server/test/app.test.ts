@@ -69,7 +69,7 @@ const mine = async (client: Client): Promise<RequestDto[]> => (await client.call
 /** Approvals in the gear DB that came from this app, as lists of gear IDs. */
 const ours = () =>
   h.upstream.approvals
-    .filter((a) => a.note.startsWith("Automated"))
+    .filter((a) => a.note.startsWith("Reservation approved by"))
     .map((a) => a.items.map((i) => (i.type === "specificItem" ? i.item.gearItem.id : "?")));
 
 describe("signing in", () => {
@@ -736,7 +736,7 @@ describe("deciding", () => {
       startDate: "2027-01-07",
       endDate: "2027-01-12",
       renter: { id: 2 },
-      note: expect.stringMatching(/^Automated reservation made by Robin Renter at .* Approved by Avery Admin\./),
+      note: expect.stringMatching(/^Reservation approved by Avery Admin via skis\.test\. \[R\d+-[0-9a-f]{8}\]$/),
     });
 
     const [request] = await mine(robin);
@@ -938,6 +938,7 @@ describe("modifying an approved reservation", () => {
   it("swaps the gear along with its skins", async () => {
     expect((await modify("AS-20-12", "AB-21-08")).status).toBe(204);
     expect(ours()).toEqual([["AS-20-12", "AB-21-08", "SK-23-40"]]);
+    expect(h.upstream.approvals.at(-1)!.note).toMatch(/^Reservation approved by Avery Admin via skis\.test\. \[R/);
     expect((await mine(robin))[0]!.assigned).toMatchObject({ ski: "AS-20-12", boots: "AB-21-08", skins: ["SK-23-40"] });
   });
 
@@ -970,7 +971,7 @@ describe("modifying an approved reservation", () => {
   });
 
   it("never touches anybody else's approvals", async () => {
-    const others = h.upstream.approvals.filter((a) => !a.note.startsWith("Automated")).length;
+    const others = h.upstream.approvals.filter((a) => !a.note.startsWith("Reservation approved by")).length;
     await modify("AS-20-04", "AB-21-08");
     await robin.call("POST", `/api/requests/${id}/cancel`);
     expect(h.upstream.approvals).toHaveLength(others);

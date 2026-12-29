@@ -460,7 +460,7 @@ export class Requests {
       // From here on, they're tied to this person by ID, whatever happens to anybody's email addresses.
       this.#users.linkGeardbPerson(requester.id, person.id);
       this.#users.saveChecks(requester.id, person.frequentFlyerCheck?.expires ?? null);
-      const approvalId = await this.#createApproval(row, requester, person.id, assigned, `Approved by ${admin.name}.`);
+      const approvalId = await this.#createApproval(row, person.id, assigned, admin.name);
 
       this.#setStatus(id, "approved", admin.name, "approved", input.message, { assigned, approvalId });
       await this.#notifyRenter(id, input.message, snapshot);
@@ -491,7 +491,7 @@ export class Requests {
       const assigned = this.#assign(snapshot, details, change, { swapping: current, exceptApproval: oldApproval });
 
       // The gear DB can't edit approvals. Make the new one first, so that a failure never leaves the renter with none.
-      const approvalId = await this.#createApproval(row, user, renter, assigned, "Gear changed by the renter.");
+      const approvalId = await this.#createApproval(row, renter, assigned, this.#approverOf(id));
       const describe = (gear: AssignedGear) => [gear.ski, gear.boots, ...gear.skins].filter(Boolean).join(", ");
       this.#setStatus(id, "approved", user.name, "changed the gear", `${describe(current)} → ${describe(assigned)}`, {
         assigned,
@@ -641,18 +641,20 @@ export class Requests {
     }
   }
 
+  /** The admin who approved a request, by name. */
+  #approverOf(id: number): string {
+    return this.#db
+      .prepare("SELECT actor FROM request_events WHERE request_id = ? AND action = 'approved' ORDER BY id DESC LIMIT 1")
+      .pluck()
+      .get(id) as string;
+  }
+
   /** Create an approval and return its ID. The reference in the note tells us which one is ours. */
-  async #createApproval(
-    row: RequestRow,
-    requester: User,
-    personId: number,
-    assigned: AssignedGear,
-    reason: string,
-  ): Promise<number> {
+  async #createApproval(row: RequestRow, personId: number, assigned: AssignedGear, approver: string): Promise<number> {
     const details = JSON.parse(row.details) as RequestDetails;
     const reference = `R${row.id}-${randomBytes(4).toString("hex")}`;
     const forOther = details.renterName ? ` Gear is for ${details.renterName}.` : "";
-    const note = `Automated reservation made by ${requester.name} at ${this.#appUrl}.${forOther} ${reason} [${reference}]`;
+    const note = `Reservation approved by ${approver} via ${new URL(this.#appUrl).host}.${forOther} [${reference}]`;
     const gearIds = [assigned.ski, assigned.boots, ...assigned.skins].filter((id) => id !== null);
 
     let failure: unknown = null;
