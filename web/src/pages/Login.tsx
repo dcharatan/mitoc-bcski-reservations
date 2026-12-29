@@ -114,10 +114,6 @@ export function LoginPage() {
         </Notice>
       )}
       <ErrorNotice error={send.error ?? config.error} />
-      <p className="muted">
-        This is an experimental reservation system for the 26/27 season. Email{" "}
-        <a href="mailto:charatan@mit.edu">charatan@mit.edu</a> with feedback.
-      </p>
     </form>
   );
 }

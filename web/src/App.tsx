@@ -49,6 +49,10 @@ const SignedOut = () => (
     <main className="narrow">
       <Outlet />
     </main>
+    <footer className="muted">
+      This is an experimental reservation system for the 26/27 season. Email{" "}
+      <a href="mailto:charatan@mit.edu">charatan@mit.edu</a> with feedback.
+    </footer>
   </div>
 );
 
